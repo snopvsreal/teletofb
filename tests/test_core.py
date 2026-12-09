@@ -60,7 +60,7 @@ def test_album_and_jobs():
         st.c.close()
 
 
-def test_accounts_sources_pages():
+def test_accounts_pages():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         st = Store(Path(td) / "t.db")
         fb_id = st.add_account("facebook", "FB")
@@ -70,17 +70,6 @@ def test_accounts_sources_pages():
         st.set(page_ids=list(pa.values()))
         st.set_pages(fb_id, [{"name": "A2", "profile_id": "1", "asset_id": "111"}])   # quét lại: B mất, A giữ id
         assert [(p["id"], p["name"]) for p in st.pages()] == [(pa["111"], "A2")]
-        tg_id = st.add_account("telegram", "TG")
-        st.set_sources(tg_id, [{"id": "-1001", "title": "Kênh 1"}, {"id": "-1002", "title": "Kênh 2"}])
-        s1 = st.sources(tg_id)[0]
-        st.update_source(s1["id"], last_id=50)
-        st.set_sources(tg_id, [{"id": "-1001", "title": "Kênh 1"}])
-        assert [(s["chat_id"], s["last_id"]) for s in st.sources(tg_id)] == [("-1001", 50)]
-        post = {"msg_id": 51, "text": "Bài", "media": [{"kind": "photo", "path": "x.jpg", "error": ""}]}
-        src = {**st.sources(tg_id)[0], "account_id": tg_id}
-        pid = st.add_web_post(src, post)
-        assert pid and st.add_web_post(src, post) is None        # không thêm trùng
-        assert st.post(pid)["status"] == "pending"
         st.delete_account(fb_id)
         assert st.pages() == [] and st.get("page_ids") == []
         st.c.close()

@@ -1,8 +1,7 @@
 """Chạy nền:
-- tgweb-poll : mỗi vài phút mở Telegram Web (tài khoản của bạn, hồ sơ ShardX) đọc tin mới của nhóm / kênh nguồn
 - bots       : mỗi bot Telegram 1 luồng lấy bài qua Bot API; bài của bot nào đăng lên Page gắn với bot đó
 - fb-post    : đăng lần lượt từng bài lên Fanpage
-- login      : cửa sổ đăng nhập Facebook / Telegram (mỗi tài khoản 1 luồng)"""
+- login      : cửa sổ đăng nhập Facebook (mỗi tài khoản 1 luồng)"""
 from __future__ import annotations
 
 import contextlib
@@ -12,14 +11,12 @@ import threading
 import time
 from pathlib import Path
 
-from . import bigfile, browsers, fb, tg, tgapi, tgweb
+from . import bigfile, browsers, fb, tg, tgapi
 from .store import DATA, LOGS, MEDIA, Store
 
-state = {"poll": "Đã dừng", "poll_error": "", "bot": None, "web": "", "web_error": "", "post": "", "post_error": "",
-         "next_at": 0, "web_next": 0}
+state = {"poll": "Đã dừng", "poll_error": "", "bot": None, "post": "", "post_error": "", "next_at": 0}
 login_state: dict[int, dict] = {}       # account_id -> {state: running|done|error, step, msg}
 _wake = threading.Event()
-_web_wake = threading.Event()
 bot_state: dict[int, dict] = {}      # bot_id -> {status, error}
 api_login_state: dict = {}           # lấy API ID/Hash: {state: running|done|error, step, msg}
 
@@ -45,15 +42,13 @@ class Worker:
         self.stop = threading.Event()
         self._clients: dict[int, tg.Bot] = {}
         self._me_ok: set[int] = set()       # bot đã hỏi getMe trong lần chạy này
-        self._web_lock = threading.Lock()
         self._acc_locks: dict[int, threading.Lock] = {}
         self._dl_locks: dict[int, threading.Lock] = {}
         self._locks_guard = threading.Lock()
 
     def start(self):
         browsers.install_engine_background()
-        for target, name in ((self._bots_loop, "bots"), (self._web_loop, "tgweb-poll"),
-                             (self._post_loop, "fb-post")):
+        for target, name in ((self._bots_loop, "bots"), (self._post_loop, "fb-post")):
             threading.Thread(target=target, daemon=True, name=name).start()
 
     # ---------------- đăng nhập ----------------
@@ -61,6 +56,8 @@ class Worker:
         acc = self.st.account(aid)
         if not acc:
             raise ValueError("Không có tài khoản này")
+        if acc["kind"] != "facebook":
+            raise ValueError("Chỉ còn hỗ trợ tài khoản Facebook — Telegram dùng bot")
         if (login_state.get(aid) or {}).get("state") == "running":
             return
         login_state[aid] = {"state": "running", "step": "Chuẩn bị hồ sơ trình duyệt", "msg": ""}
@@ -74,19 +71,12 @@ class Worker:
                 if not browsers.engine_installed():
                     step("Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…")
                 browsers.ensure_profile(d, f"teletofb · {acc['kind']} · #{aid}")
-                if acc["kind"] == "facebook":
-                    res = fb.login(d, step)
-                    self.st.set_pages(aid, res["pages"])
-                    fb_name = res.get("fb_name") or (f"Facebook {res['fb_user']}" if res.get("fb_user") else "")
-                    self.st.update_account(aid, status="logged_in", name=fb_name or acc["name"],
-                                           info={**acc["info"], "fb_user": res.get("fb_user", "")})
-                    msg = f"Đã đăng nhập, tìm thấy {len(res['pages'])} Page"
-                else:
-                    with self._web_lock:
-                        res = tgweb.login(d, step)
-                    self.st.update_account(aid, status="logged_in", name=res.get("name") or acc["name"],
-                                           info={**acc["info"], "user_id": res["user_id"], "chats": res["chats"]})
-                    msg = f"Đã đăng nhập, thấy {len(res['chats'])} nhóm / kênh / chat"
+                res = fb.login(d, step)
+                self.st.set_pages(aid, res["pages"])
+                fb_name = res.get("fb_name") or (f"Facebook {res['fb_user']}" if res.get("fb_user") else "")
+                self.st.update_account(aid, status="logged_in", name=fb_name or acc["name"],
+                                       info={**acc["info"], "fb_user": res.get("fb_user", "")})
+                msg = f"Đã đăng nhập, tìm thấy {len(res['pages'])} Page"
                 login_state[aid] = {"state": "done", "step": "", "msg": msg}
                 new = self.st.account(aid)
                 ch = browsers.get_choice(d)
@@ -130,66 +120,11 @@ class Worker:
         ch = browsers.get_choice(acc_dir(aid))
         if not acc or not ch:
             raise ValueError("Tài khoản chưa có hồ sơ trình duyệt — bấm Đăng nhập")
-        url = "https://www.facebook.com/" if acc["kind"] == "facebook" else tgweb.URL
-        browsers.open_window(ch["profile_id"], url)
+        browsers.open_window(ch["profile_id"], "https://www.facebook.com/")
 
     def delete_account(self, aid: int) -> None:
         browsers.delete_profile(acc_dir(aid))
         self.st.delete_account(aid)
-
-    # ---------------- Telegram Web (tài khoản) ----------------
-    def _web_loop(self):
-        while not self.stop.is_set():
-            cfg = self.st.settings()
-            every = max(1.0, float(cfg.get("tg_poll_min") or 3)) * 60
-            if any(a["status"] == "logged_in" for a in self.st.accounts("telegram")):
-                state["web_next"] = 0
-                try:
-                    self.poll_web(cfg)
-                except Exception as e:      # noqa: BLE001
-                    state["web_error"] = str(e)[:300]
-                    self.st.log(f"Telegram Web: {e}", "error")
-                state["web_next"] = int(time.time() + every)
-                _web_wake.wait(every)
-            else:
-                state["web"], state["web_next"] = "", 0
-                _web_wake.wait(3)
-            _web_wake.clear()
-
-    def poll_web(self, cfg: dict):
-        accs = [a for a in self.st.accounts("telegram") if a["status"] == "logged_in"]
-        state["web_error"] = ""
-        for a in accs:
-            srcs = self.st.sources(a["id"])
-            if not srcs:
-                continue
-            state["web"] = f"Đang đọc {len(srcs)} nhóm/kênh của {a['name']}"
-            take = 0 if cfg.get("skip_old", True) else 3
-            with self._web_lock:
-                res = tgweb.read_new(acc_dir(a["id"]), srcs, MEDIA / "web", first_take=take,
-                                     headless=not cfg.get("show_browser"),
-                                     on_step=lambda s: state.update(web=s))
-            for s in srcs:
-                r = res.get(s["id"])
-                if not r:
-                    continue
-                if r["error"]:
-                    self.st.update_source(s["id"], error=r["error"], checked_at=int(time.time()))
-                    state["web_error"] = f"{s['title']}: {r['error']}"
-                    if "đăng xuất" in r["error"]:
-                        self.st.update_account(a["id"], status="expired")
-                    continue
-                self.st.update_source(s["id"], last_id=r["last_id"], error=None, checked_at=int(time.time()))
-                for p in r["posts"]:
-                    pid = self.st.add_web_post({**s, "account_id": a["id"]}, p)
-                    if pid:
-                        self.st.log(f"Nhận bài #{pid} từ {s['title']}")
-                        if cfg.get("auto_post") and not any(m.get("error") for m in p["media"]):
-                            try:
-                                self.approve(pid)
-                            except ValueError as e:
-                                self.st.log(f"Bài #{pid}: chưa tự đăng được — {e}", "error")
-        state["web"] = ""
 
     # ---------------- Bot Telegram (nhiều bot, mỗi bot đăng lên Page riêng) ----------------
     def client(self, bid: int) -> tg.Bot:

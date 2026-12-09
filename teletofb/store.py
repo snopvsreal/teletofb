@@ -1,10 +1,9 @@
 """Dữ liệu của teletofb (SQLite: teletofb/data/teletofb.db).
 
 settings : cài đặt (Page đã chọn, chế độ đăng, bot token nếu dùng bot…)
-accounts : tài khoản Facebook / Telegram, mỗi tài khoản 1 hồ sơ trình duyệt ShardX (data/accounts/<id>/browser.json)
+accounts : tài khoản Facebook, mỗi tài khoản 1 hồ sơ trình duyệt ShardX (data/accounts/<id>/browser.json)
 fb_pages : Fanpage của tài khoản Facebook (quét sau khi đăng nhập)
-sources  : nhóm / kênh Telegram (của tài khoản Telegram) được lấy bài; last_id = tin mới nhất đã đọc
-chats    : nhóm / kênh / chat bot đã thấy tin — để chọn nguồn (chế độ bot)
+bots     : bot Telegram nhận bài + Page gắn với bot; bot_chats = nhóm / kênh bot đang ở
 posts    : bài lấy từ Telegram (album nhiều ảnh = 1 bài). status: collecting -> pending -> queued | skipped
 jobs     : việc đăng 1 bài lên 1 Page. status: queued -> running -> done | failed | dry_ok   (hoặc cancelled)
 """
@@ -85,7 +84,6 @@ CREATE TABLE IF NOT EXISTS log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER
 """
 
 DEFAULTS = {
-    "tg_poll_min": 3,            # đọc nhóm / kênh của tài khoản Telegram mỗi … phút
     "bot_token": "",             # (tuỳ chọn) lấy thêm bài gửi cho bot Telegram
     "offset": 0,                 # update_id tiếp theo
     "chat_filter": [],           # chỉ lấy tin của các chat này ([] = mọi chat)
@@ -306,54 +304,6 @@ class Store:
 
     def page(self, pid: int) -> dict | None:
         return next((p for p in self.pages() if p["id"] == int(pid)), None)
-
-    # ---------- nguồn Telegram (tài khoản) ----------
-    def sources(self, aid: int | None = None) -> list[dict]:
-        if aid:
-            return self.q("SELECT * FROM sources WHERE account_id=? ORDER BY id", (aid,))
-        return self.q("SELECT s.*, a.name AS account_name FROM sources s JOIN accounts a ON a.id=s.account_id "
-                      "ORDER BY s.id")
-
-    def set_sources(self, aid: int, chats: list[dict]) -> None:
-        """Nguồn của tài khoản = đúng danh sách chats (giữ last_id của nguồn đã có)."""
-        with self.lock:
-            ids = [str(c["id"]) for c in chats]
-            for c in chats:
-                self.c.execute("INSERT INTO sources(account_id, chat_id, title, type) VALUES(?,?,?,?) "
-                               "ON CONFLICT(account_id, chat_id) DO UPDATE SET title=excluded.title",
-                               (aid, str(c["id"]), c.get("title") or "", c.get("type") or ""))
-            self.c.execute(f"DELETE FROM sources WHERE account_id=?" +
-                           (f" AND chat_id NOT IN ({','.join('?' * len(ids))})" if ids else ""), (aid, *ids))
-            self.c.commit()
-
-    def update_source(self, sid: int, **kw) -> None:
-        sets = ", ".join(f"{k}=?" for k in kw)
-        self.x(f"UPDATE sources SET {sets} WHERE id=?", (*kw.values(), sid))
-
-    def add_web_post(self, src: dict, post: dict) -> int | None:
-        """Bài đọc từ Telegram Web (ảnh / video đã tải) -> chờ duyệt. Trùng thì bỏ."""
-        key = f"web:{src['account_id']}:{src['chat_id']}:{post['msg_id']}"
-        now = time.time()
-        with self.lock:
-            if self.c.execute("SELECT 1 FROM posts WHERE group_key=?", (key,)).fetchone():
-                return None
-            errs = [m["error"] for m in post["media"] if m.get("error")]
-            cur = self.c.execute(
-                "INSERT INTO posts(group_key, chat_id, chat_title, msg_ids, text, media, status, error, date, "
-                "created_at, updated_at) VALUES(?,?,?,?,?,?,'pending',?,?,?,?)",
-                (key, src["chat_id"], src["title"], json.dumps([post["msg_id"]]), post["text"],
-                 json.dumps(post["media"], ensure_ascii=False), "; ".join(errs)[:500] or None, int(now), int(now), now))
-            self.c.commit()
-            return cur.lastrowid
-
-    # ---------- chats ----------
-    def see_chat(self, cid: str, title: str, typ: str) -> None:
-        self.x("INSERT INTO chats(id,title,type,last_seen,count) VALUES(?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET "
-               "title=excluded.title, type=excluded.type, last_seen=excluded.last_seen, count=count+1",
-               (cid, title, typ, int(time.time())))
-
-    def chats(self) -> list[dict]:
-        return self.q("SELECT * FROM chats ORDER BY last_seen DESC")
 
     # ---------- posts ----------
     def add_message(self, m: dict, bot_id: int | None = None) -> int:

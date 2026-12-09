@@ -19,5 +19,8 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo Xong. Nhay dup run.bat de mo teletofb (lan dau tu tai nhan trinh duyet ShardX ~200 MB).
+echo Dang tai trinh duyet ShardX (~200 MB, chi lan dau^)...
+.venv\Scripts\python.exe -m teletofb --install-engine
+echo.
+echo Xong. Nhay dup run.bat de mo teletofb.
 if /i not "%~1"=="nopause" pause

@@ -22,6 +22,13 @@ if errorlevel 1 (
   exit /b 1
 )
 
+rem trinh duyet ShardX (~200 MB) - tai luon trong luc cai, mo app la dung duoc ngay
+if not "%TT_SKIP_ENGINE%"=="1" (
+  echo Dang tai trinh duyet ShardX (~200 MB, lan dau mat vai phut^)...
+  "%DEST%\.venv\Scripts\python.exe" -m teletofb --install-engine
+  if errorlevel 1 echo Chua tai duoc trinh duyet - teletofb se tu tai lai khi mo.
+)
+
 rem TT_TEST=1: chi kiem tra cai dat (khong tao loi tat, khong mo app)
 if "%TT_TEST%"=="1" (
   echo [TT_TEST] bo qua loi tat va mo app

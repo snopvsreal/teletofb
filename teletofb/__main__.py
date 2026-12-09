@@ -33,7 +33,21 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--browser", action="store_true", help="mở trong trình duyệt thay vì cửa sổ riêng")
     ap.add_argument("--headless", action="store_true", help="chỉ chạy nền, không mở giao diện")
+    ap.add_argument("--install-engine", action="store_true", help="chỉ tải nhân trình duyệt ShardX rồi thoát (bộ cài dùng)")
     a = ap.parse_args()
+    if a.install_engine:
+        from . import browsers
+        if browsers.engine_installed():
+            print("Nhân trình duyệt ShardX đã có sẵn.")
+            return
+        print("Đang tải nhân trình duyệt ShardX (~200 MB)…", flush=True)
+        try:
+            browsers.install_engine()
+        except browsers.BrowserError as e:
+            print(e, flush=True)
+            sys.exit(1)
+        print("Đã cài nhân trình duyệt ShardX.")
+        return
     url = f"http://127.0.0.1:{a.port}/"
     if _busy(a.port):
         print("teletofb đang chạy rồi — mở giao diện", url)

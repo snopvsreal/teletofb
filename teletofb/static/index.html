@@ -149,7 +149,6 @@ code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:12.5px}
         <button class="b p" id="addBot">+ Thêm bot</button>
       </div>
       <div id="botAccs"></div>
-      <div id="tgAccs"></div>
     </div>
   </section>
 
@@ -210,7 +209,6 @@ const SESSION = "__SESSION__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let S = null, POSTS = [], filter = "pending", lastSig = "", tab = "posts";
-const srcSearch = {};
 
 function toast(msg, ms=3000){ const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"), ms); }
 async function api(path, body){
@@ -338,26 +336,11 @@ function accCard(a){
           <small style="display:block;color:var(--mute)">Page ID ${esc(p.asset_id)}</small></div>${bs.length ? `<span class="tag ok">đăng bởi ${bs.join(", ")}</span>`
           : `<span class="tag">chưa bot nào đăng</span>`}</div>`; }).join("")}</div>`
       : `<div class="pages">${a.status==="logged_in" ? "Không thấy Page nào — bấm Quét lại Page" : "Đăng nhập xong sẽ hiện các Page ở đây"}</div>`;
-  } else if(a.status !== "new"){
-    const chosen = new Set(a.sources.map(s => String(s.chat_id)));
-    const q = (srcSearch[a.id] || "").toLowerCase();
-    const chats = [...a.chats];
-    a.sources.forEach(s => { if(!chats.some(c => String(c.id)===String(s.chat_id))) chats.push({id:s.chat_id, title:s.title, type:s.type}); });
-    const shown = chats.filter(c => !q || c.title.toLowerCase().includes(q));
-    const TY = {private:"Chat riêng", group:"Nhóm", "channel/group":"Kênh / siêu nhóm"};
-    const srcInfo = s => s ? (s.error ? ` · <span style="color:var(--red)">${esc(s.error)}</span>` : s.checked_at ? ` · đọc lúc ${fmtTime(s.checked_at)}` : "") : "";
-    body = `<div class="row" style="margin:10px 0 6px"><b>Nguồn bài</b><span class="hint" style="margin:0">— tick nhóm / kênh muốn lấy bài (${chosen.size} đã chọn)</span>
-        <div class="grow"></div><input type="search" placeholder="Tìm nhóm / kênh…" data-search="${a.id}" value="${esc(srcSearch[a.id]||"")}" style="width:220px"></div>
-      <div class="list" data-srcs="${a.id}">${shown.map(c => {
-        const s = a.sources.find(x => String(x.chat_id)===String(c.id));
-        return `<label class="ck"><input type="checkbox" value="${esc(c.id)}" ${chosen.has(String(c.id))?"checked":""}>
-          <div>${esc(c.title)}<small>${TY[c.type]||c.type||""} · ID ${esc(c.id)}${srcInfo(s)}</small></div></label>`;
-      }).join("") || `<div class="empty">Không thấy nhóm / kênh nào — bấm “Đọc lại danh sách”.</div>`}</div>`;
   }
   return `<div class="acc"><div class="head"><b>${esc(a.name)}</b><span class="tag ${sc}">${sl}</span>
       ${a.running?`<span class="tag run">Trình duyệt đang mở</span>`:""}${a.proxy?`<span class="tag" title="${esc(a.proxy)}">proxy</span>`:""}
       <div class="grow"></div>
-      <button class="b sm ${a.status==="logged_in"?"":"p"}" data-login="${a.id}" ${running?"disabled":""}>${a.status==="logged_in" ? (a.kind==="facebook"?"Quét lại Page":"Đọc lại danh sách") : "Đăng nhập"}</button>
+      <button class="b sm ${a.status==="logged_in"?"":"p"}" data-login="${a.id}" ${running?"disabled":""}>${a.status==="logged_in" ? "Quét lại Page" : "Đăng nhập"}</button>
       <button class="b sm" data-open="${a.id}" ${a.has_profile?"":"disabled"}>Mở trình duyệt</button>
       ${a.running?`<button class="b sm" data-close="${a.id}">Đóng</button>`:""}
       <button class="b sm" data-proxy="${a.id}" ${a.has_profile?"":"disabled"}>Proxy</button>
@@ -366,14 +349,13 @@ function accCard(a){
 function renderAccounts(){
   const box = $("#tab-accounts");
   if(box.contains(document.activeElement) && document.activeElement.matches("input[type=search]")) return;
-  const sig = JSON.stringify([S.accounts, S.pages, S.bots.map(b => [b.username, b.page_ids]), srcSearch]);
+  const sig = JSON.stringify([S.accounts, S.pages, S.bots.map(b => [b.username, b.page_ids])]);
   if(box._sig === sig) return; box._sig = sig;
   const nfb = S.accounts.filter(a => a.kind==="facebook");
   $("#accStats").innerHTML = `<span class="tag">${nfb.length} tài khoản Facebook</span><span class="tag">${S.pages.length} Page</span>` +
     `<span class="tag ${nfb.some(a => a.status!=="logged_in")?"err":"ok"}">${nfb.filter(a => a.status==="logged_in").length} đang đăng nhập</span>` +
     `<span class="tag">${S.bots.length} bot Telegram</span>`;
-  const tgs = S.accounts.filter(a => a.kind==="telegram"), fbs = S.accounts.filter(a => a.kind==="facebook");
-  $("#tgAccs").innerHTML = tgs.map(accCard).join("");
+  const fbs = S.accounts.filter(a => a.kind==="facebook");
   $("#fbAccs").innerHTML = fbs.map(accCard).join("") || `<div class="empty">Chưa có tài khoản Facebook.</div>`;
   box.querySelectorAll("[data-login]").forEach(b => b.onclick = () => act(()=>api(`/api/accounts/${b.dataset.login}/login`, {}), "Đang mở trình duyệt…"));
   box.querySelectorAll("[data-open]").forEach(b => b.onclick = () => act(()=>api(`/api/accounts/${b.dataset.open}/open`, {}), "Đang mở trình duyệt…"));
@@ -386,15 +368,6 @@ function renderAccounts(){
     const v = prompt("Proxy cho tài khoản này (host:port, host:port:user:pass, http://… hoặc socks5://…). Để trống = không dùng proxy.", a.proxy || "");
     if(v !== null) act(()=>api(`/api/accounts/${a.id}/proxy`, {proxy:v}));
   });
-  box.querySelectorAll("[data-srcs]").forEach(l => l.querySelectorAll("input").forEach(i => i.onchange = () => {
-    const aid = +l.dataset.srcs, a = S.accounts.find(x => x.id === aid);
-    const ids = new Set(a.sources.map(s => String(s.chat_id)));
-    if(i.checked) ids.add(i.value); else ids.delete(i.value);
-    act(()=>api(`/api/accounts/${aid}/sources`, {chat_ids:[...ids]}), i.checked ? "Đã thêm nguồn" : "Đã bỏ nguồn");
-  }));
-  box.querySelectorAll("[data-search]").forEach(i => i.oninput = () => { srcSearch[i.dataset.search] = i.value;
-    const pos = i.selectionStart; box._sig = ""; i.blur(); renderAccounts();
-    const ni = box.querySelector(`[data-search="${i.dataset.search}"]`); ni.focus(); ni.setSelectionRange(pos, pos); });
 }
 document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
   act(()=>api("/api/accounts", {kind: b.dataset.add}), "Đang mở trình duyệt để đăng nhập…");
@@ -601,7 +574,6 @@ async function refresh(force){
     const b = [];
     if(e.state === "installing" || (!e.installed && e.state !== "error")) b.push(`<div class="banner info">Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…</div>`);
     if(e.state === "error") b.push(`<div class="banner err">Không tải được nhân trình duyệt: ${esc(e.error)}</div>`);
-    if(w.web_error) b.push(`<div class="banner err">Telegram: ${esc(w.web_error)}</div>`);
     S.bots.filter(x => x.error).forEach(x => b.push(`<div class="banner err">Bot @${esc(x.username)}: ${esc(x.error)}</div>`));
     if(!S.bots.length || !S.accounts.some(a => a.kind==="facebook")) b.push(`<div class="banner info">Bắt đầu: tab <b>Tài khoản</b> › thêm tài khoản Facebook (lấy Page), rồi tab <b>Bot → Page</b> › thêm bot và chọn Page.</div>`);
     else if(S.bots.some(x => x.enabled && !x.page_ids.length)) b.push(`<div class="banner info">Có bot chưa gắn Fanpage — tab <b>Bot → Page</b> › tick Page cho bot.</div>`);

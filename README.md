@@ -12,8 +12,8 @@ dấu vân tay cố định + cookie + proxy tuỳ chọn). Tool chạy độc l
 
 **Cách 2 — từ mã nguồn:**
 
-1. `setup.bat` — cài môi trường Python riêng bằng [uv](https://docs.astral.sh/uv/) (1 lần, hoặc khi cập nhật).
-2. `run.bat` — mở app. Lần đầu tự tải nhân ShardX (~200 MB, kiểm SHA256). `run.bat console` = kèm cửa sổ log.
+1. `setup.bat` — cài môi trường Python riêng bằng [uv](https://docs.astral.sh/uv/) + tải trình duyệt ShardX (~200 MB, kiểm SHA256).
+2. `run.bat` — mở app. `run.bat console` = kèm cửa sổ log.
 
 ## Dùng
 

@@ -41,7 +41,7 @@ AdminQuietInstCmd=%AdminQuietInstCmd%
 UserQuietInstCmd=%UserQuietInstCmd%
 SourceFiles=SourceFiles
 [Strings]
-InstallPrompt=Cai dat teletofb $version (Telegram bot -> Fanpage Facebook)?
+InstallPrompt=
 DisplayLicense=
 FinishMessage=
 TargetName=$exe

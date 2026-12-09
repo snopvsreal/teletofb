@@ -1,6 +1,6 @@
 [project]
 name = "teletofb"
-version = "0.3.0"
+version = "0.3.1"
 description = "Lấy bài từ Telegram (tài khoản / bot) và đăng lên Fanpage Facebook bằng trình duyệt vân tay ShardX"
 requires-python = ">=3.12,<3.13"
 dependencies = [

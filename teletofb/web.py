@@ -55,15 +55,13 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
             bots.append({**b, "token_hint": tok.split(":")[0] + ":…" + tok[-4:], "chats": st.bot_chats(b["id"]),
                          **(worker.bot_state.get(b["id"]) or {"status": "", "error": ""})})
         accs = []
-        srcs = st.sources()
         for a in st.accounts():
             ch = browsers.get_choice(worker.acc_dir(a["id"]))
             info = a.pop("info")
             accs.append({**a, "has_profile": bool(ch),
                          "running": bool(ch) and browsers.is_running(ch["profile_id"]),
                          "proxy": browsers.read_meta(ch["profile_id"]).get("proxy", "") if ch else "",
-                         "chats": info.get("chats") or [], "login": worker.login_state.get(a["id"]),
-                         "sources": [x for x in srcs if x["account_id"] == a["id"]]})
+                         "login": worker.login_state.get(a["id"])})
         return {"settings": cfg, "accounts": accs, "pages": st.pages(), "bots": bots, "worker": s,
                 "api_login": dict(worker.api_login_state),
                 "engine": {**browsers.engine_state, "installed": browsers.engine_installed()},
@@ -100,10 +98,10 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
     async def add_account(request: Request):
         b = await body(request)
         kind = b.get("kind")
-        if kind not in ("facebook", "telegram"):
+        if kind != "facebook":
             raise HTTPException(400, "Loại tài khoản sai")
         # tên thật của tài khoản lấy sau khi đăng nhập (worker.start_login)
-        aid = st.add_account(kind, ("Facebook" if kind == "facebook" else "Telegram") + " — chưa đăng nhập")
+        aid = st.add_account(kind, "Facebook — chưa đăng nhập")
         wk.start_login(aid)
         return {"ok": True, "id": aid}
 
@@ -166,23 +164,6 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         browsers.write_meta(ch["profile_id"], proxy=url or None)
         return {"ok": True, "msg": "Đã lưu proxy — áp dụng từ lần mở trình duyệt sau"}
 
-    @app.post("/api/accounts/{aid}/sources")
-    async def set_sources(aid: int, request: Request):
-        a = _acc(aid)
-        if a["kind"] != "telegram":
-            raise HTTPException(400, "Chỉ tài khoản Telegram có nguồn bài")
-        want = {str(x) for x in (await body(request)).get("chat_ids") or []}
-        known = {str(c["id"]): c for c in a["info"].get("chats") or []}
-        old = {s["chat_id"]: s for s in st.sources(aid)}
-        chats = [known.get(cid) or {"id": cid, "title": (old.get(cid) or {}).get("title") or cid} for cid in want]
-        st.set_sources(aid, chats)
-        return {"ok": True}
-
-    @app.post("/api/poll_now")
-    def poll_now():
-        worker._web_wake.set()
-        return {"ok": True}
-
     # ---------------- cài đặt ----------------
     @app.post("/api/settings")
     async def set_settings(request: Request):
@@ -191,7 +172,7 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         for k in ("auto_post", "strip_links", "show_browser", "skip_old", "video_as_reel"):
             if k in b:
                 upd[k] = bool(b[k])
-        for k, lo, hi in (("interval_min", 0.0, 1440.0), ("tg_poll_min", 1.0, 1440.0), ("merge_sec", 0.0, 3600.0)):
+        for k, lo, hi in (("interval_min", 0.0, 1440.0), ("merge_sec", 0.0, 3600.0)):
             if k in b:
                 upd[k] = max(lo, min(hi, float(b[k] or 0)))
         if "template" in b:
