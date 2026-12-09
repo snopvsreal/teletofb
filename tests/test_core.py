@@ -1,0 +1,251 @@
+"""Kiểm tra phần không cần mạng: chuẩn hoá tin Telegram, gộp album, hàng đăng, mẫu nội dung.
+Chạy: .venv\\Scripts\\python.exe tests\\test_core.py"""
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+for _s in (sys.stdout, sys.stderr):         # log tiếng Việt trên console cp1252
+    if _s and hasattr(_s, "reconfigure"):
+        _s.reconfigure(encoding="utf-8", errors="replace")
+
+from teletofb import tg, worker  # noqa: E402
+from teletofb.store import Store  # noqa: E402
+
+
+def upd(uid, msg_id, chat, **kw):
+    m = {"message_id": msg_id, "date": 1765350000, "chat": chat, **kw}
+    return {"update_id": uid, "message": m}
+
+
+GROUP = {"id": -100123, "title": "Nhóm test", "type": "supergroup"}
+
+
+def test_parse_text_photo_cmd():
+    m = tg.parse(upd(1, 10, GROUP, text="Xin chào"))
+    assert m["chat_id"] == "-100123" and m["text"] == "Xin chào" and m["media"] == []
+    p = tg.parse(upd(2, 11, GROUP, caption="Ảnh", photo=[
+        {"file_id": "s", "width": 90, "height": 90}, {"file_id": "L", "width": 1280, "height": 720}]))
+    assert p["media"][0]["file_id"] == "L" and p["text"] == "Ảnh"
+    assert tg.parse(upd(3, 12, GROUP, text="/start")) is None
+    assert tg.parse(upd(4, 13, GROUP, sticker={"file_id": "x"})) is None
+    ch = tg.parse({"update_id": 5, "channel_post": {"message_id": 1, "date": 1, "text": "kênh",
+                                                     "chat": {"id": -1009, "title": "Kênh", "type": "channel"}}})
+    assert ch["chat_type"] == "channel"
+    v = tg.parse(upd(6, 14, GROUP, video={"file_id": "v", "file_size": 5}))
+    assert v["media"][0]["kind"] == "video"
+    d = tg.parse(upd(7, 15, GROUP, document={"file_id": "d", "mime_type": "application/pdf"}))
+    assert d is None
+
+
+def test_album_and_jobs():
+    with tempfile.TemporaryDirectory() as td:
+        st = Store(Path(td) / "t.db")
+        a = tg.parse(upd(1, 20, GROUP, caption="Album", media_group_id="G1", photo=[{"file_id": "a"}]))
+        b = tg.parse(upd(2, 21, GROUP, media_group_id="G1", photo=[{"file_id": "b"}]))
+        pid = st.add_message(a)
+        assert st.add_message(b) == pid
+        assert st.add_message(b) == pid             # trùng tin -> không thêm
+        p = st.post(pid)
+        assert [m["file_id"] for m in p["media"]] == ["a", "b"] and p["text"] == "Album"
+        pages = [{"id": 1, "name": "P1"}, {"id": 2, "name": "P2"}]
+        assert st.add_jobs(pid, pages) == 2
+        assert st.add_jobs(pid, pages) == 0         # không đăng 2 lần
+        j = st.next_job()
+        st.update_job(j["id"], status="failed", error="x")
+        assert st.add_jobs(pid, pages) == 1         # lỗi -> dùng lại đúng dòng cũ
+        assert len(st.q("SELECT * FROM jobs")) == 2
+        assert st.add_jobs(pid, pages, dry=True) == 2   # chạy thử tách riêng
+        assert st.next_job()["dry"] == 1            # chạy thử đi trước
+        st.c.close()
+
+
+def test_accounts_sources_pages():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        fb_id = st.add_account("facebook", "FB")
+        st.set_pages(fb_id, [{"name": "A", "profile_id": "1", "asset_id": "111"},
+                             {"name": "B", "profile_id": "2", "asset_id": "222"}])
+        pa = {p["asset_id"]: p["id"] for p in st.pages()}
+        st.set(page_ids=list(pa.values()))
+        st.set_pages(fb_id, [{"name": "A2", "profile_id": "1", "asset_id": "111"}])   # quét lại: B mất, A giữ id
+        assert [(p["id"], p["name"]) for p in st.pages()] == [(pa["111"], "A2")]
+        tg_id = st.add_account("telegram", "TG")
+        st.set_sources(tg_id, [{"id": "-1001", "title": "Kênh 1"}, {"id": "-1002", "title": "Kênh 2"}])
+        s1 = st.sources(tg_id)[0]
+        st.update_source(s1["id"], last_id=50)
+        st.set_sources(tg_id, [{"id": "-1001", "title": "Kênh 1"}])
+        assert [(s["chat_id"], s["last_id"]) for s in st.sources(tg_id)] == [("-1001", 50)]
+        post = {"msg_id": 51, "text": "Bài", "media": [{"kind": "photo", "path": "x.jpg", "error": ""}]}
+        src = {**st.sources(tg_id)[0], "account_id": tg_id}
+        pid = st.add_web_post(src, post)
+        assert pid and st.add_web_post(src, post) is None        # không thêm trùng
+        assert st.post(pid)["status"] == "pending"
+        st.delete_account(fb_id)
+        assert st.pages() == [] and st.get("page_ids") == []
+        st.c.close()
+
+
+def test_bots_route_to_own_pages():
+    from teletofb import worker
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        fb_id = st.add_account("facebook", "FB")
+        st.set_pages(fb_id, [{"name": "A", "profile_id": "1", "asset_id": "111"},
+                             {"name": "B", "profile_id": "2", "asset_id": "222"}])
+        pa = {p["name"]: p["id"] for p in st.pages()}
+        b1 = st.add_bot("1:aaa", "bot1", "Bot 1", page_ids=[pa["A"]])
+        b2 = st.add_bot("2:bbb", "bot2", "Bot 2", page_ids=[pa["B"]])
+        msg = {"chat_id": "-100", "chat_title": "Nhóm", "msg_id": 7, "media_group_id": None, "text": "hi",
+               "media": [], "date": 1}
+        p1, p2 = st.add_message(msg, bot_id=b1), st.add_message(msg, bot_id=b2)
+        assert p1 != p2                         # cùng 1 tin, 2 bot -> 2 bài riêng
+        wk = worker.Worker(st)
+        wk.approve(p1)
+        wk.approve(p2)
+        jobs = {(j["post_id"], j["page_name"]) for j in st.q("SELECT post_id, page_name FROM jobs")}
+        assert jobs == {(p1, "A"), (p2, "B")}
+        assert [p["id"] for p in st.bot_history(b1)] == [p1] and st.bot_history(b1)[0]["jobs"][0]["page_name"] == "A"
+        sent = []
+        wk.client = lambda bid: type("B", (), {"send": lambda self, c, t, reply_to=None: sent.append((bid, c, t))})()
+        st.see_bot_chat(b1, "-100", "Nhóm", "channel")
+        wk.notify(st.post(p1), "x")                       # kênh -> không gửi
+        st.see_bot_chat(b2, "-100", "Nhóm", "supergroup")
+        wk.notify(st.post(p2), "y")                       # nhóm -> gửi
+        st.update_bot(b2, notify=0)
+        wk.notify(st.post(p2), "z")                       # tắt phản hồi -> không gửi
+        import time as _t
+        _t.sleep(0.5)
+        assert sent == [(b2, "-100", "y")], sent
+        st.set_pages(fb_id, [{"name": "B", "profile_id": "2", "asset_id": "222"}])   # Page A mất -> bot1 hết Page
+        assert st.bot(b1)["page_ids"] == [] and st.bot(b2)["page_ids"] == [pa["B"]]
+        st.c.close()
+
+
+def test_bot_member_events():
+    from teletofb import tg, worker
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        bid = st.add_bot("1:aaa", "bot1", "Bot 1")
+        wk = worker.Worker(st)
+        chat = {"id": -1001, "title": "Kênh A", "type": "channel"}
+        added = {"update_id": 5, "my_chat_member": {"chat": chat, "new_chat_member": {"status": "administrator"}}}
+        assert tg.member_event(added)["status"] == "administrator"
+        wk._ingest(bid, added)                               # được thêm làm admin -> nhóm hiện ngay, không thành bài
+        c = st.bot_chats(bid)
+        assert [(x["chat_id"], x["member"], x["count"]) for x in c] == [("-1001", "administrator", 0)]
+        assert not st.q("SELECT 1 FROM posts")
+        sysmsg = {"update_id": 6, "message": {"message_id": 1, "chat": {"id": -2, "title": "Nhóm B", "type": "supergroup"},
+                                              "date": 1, "new_chat_members": [{"id": 1}]}}
+        wk._ingest(bid, sysmsg)                              # tin hệ thống trong nhóm -> biết nhóm, quyền chưa rõ
+        assert {x["chat_id"]: x["member"] for x in st.bot_chats(bid)} == {"-1001": "administrator", "-2": ""}
+        st.set_bot_chat(bid, "-1001", "", "")                # tin thường sau đó: giữ nguyên quyền đã biết
+        assert {x["chat_id"]: x["member"] for x in st.bot_chats(bid)}["-1001"] == "administrator"
+        st.c.close()
+
+
+def test_merge_consecutive_messages():
+    from teletofb import tg
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        bid = st.add_bot("1:aaa", "bot1", "Bot 1")
+        chat = {"id": -5, "title": "Nhóm", "type": "supergroup"}
+
+        def up(mid, sender, **kw):
+            return tg.parse({"update_id": mid, "message": {"message_id": mid, "chat": chat, "from": {"id": sender},
+                                                            "date": 1, **kw}})
+        photo = {"photo": [{"file_id": "F1", "file_unique_id": "u1", "width": 9, "height": 9}]}
+        a = st.add_message(up(1, 111, **photo), bot_id=bid)              # ảnh 1 tin
+        b = st.add_message(up(2, 111, text="Nội dung bài"), bot_id=bid)  # chữ 1 tin -> gộp
+        c = st.add_message(up(3, 222, text="Người khác"), bot_id=bid)    # người khác -> bài riêng
+        assert a == b != c
+        p = st.post(a)
+        assert p["msg_ids"] == [1, 2] and len(p["media"]) == 1 and p["text"] == "Nội dung bài"
+        st.set(merge_sec=0)                                               # tắt gộp -> mỗi tin 1 bài
+        d = st.add_message(up(4, 111, text="Tin sau"), bot_id=bid)
+        assert d not in (a, c)
+        # gộp tay: bài d vào bài a
+        st.update_post(a, status="pending")
+        st.update_post(d, status="pending")
+        st.merge_posts(a, d)
+        p = st.post(a)
+        assert st.post(d) is None and p["msg_ids"] == [1, 2, 4] and p["text"] == "Nội dung bài\n\nTin sau"
+        st.c.close()
+
+
+def test_api_settings_saved():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        st.set(tg_api_id="123456", tg_api_hash="0" * 32)
+        assert st.get("tg_api_id") == "123456" and st.get("tg_api_hash") == "0" * 32
+        st.c.close()
+
+
+def test_reel_parts():
+    from teletofb import fb
+    P = Path
+    assert fb.reel_parts([P("01.jpg"), P("02.mp4")]) == (P("02.mp4"), P("01.jpg"))
+    assert fb.reel_parts([P("02.MP4")]) == (P("02.MP4"), None)
+    assert fb.reel_parts([P("a.jpg"), P("b.jpg"), P("c.mp4")]) is None      # nhiều ảnh -> bài thường
+    assert fb.reel_parts([P("a.mp4"), P("b.mp4")]) is None                  # 2 video -> bài thường
+    assert fb.reel_parts([P("a.jpg")]) is None
+
+
+def test_safety_fixes():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        db = Path(td) / "t.db"
+        st = Store(db)
+        bid = st.add_bot("1:aaa", "bot1", "Bot 1")
+        chat = {"id": -5, "title": "Nhóm", "type": "supergroup"}
+        alb = lambda mid: tg.parse({"update_id": mid, "message": {  # noqa: E731
+            "message_id": mid, "chat": chat, "from": {"id": 1}, "date": 1, "media_group_id": "G",
+            "photo": [{"file_id": f"F{mid}", "file_unique_id": f"u{mid}", "width": 9, "height": 9}]}})
+        a = st.add_message(alb(1), bot_id=bid)
+        assert st.finish_collecting(a) and not st.finish_collecting(a)     # chỉ chốt 1 lần
+        st.update_post(a, status="skipped")
+        assert not st.finish_collecting(a)                                  # đã Bỏ qua -> không bị đưa lại Chờ duyệt
+        late = st.add_message(alb(2), bot_id=bid)                           # ảnh album tới muộn
+        assert late != a and len(st.post(a)["media"]) == 1
+        assert st.add_message(alb(2), bot_id=bid) == late                   # gửi lại cùng tin -> không tạo bài mới
+        # tắt app giữa lúc đăng thật -> không tự chạy lại (tránh đăng trùng); chạy thử -> chạy lại
+        pid = st.add_message(up_text(chat, 9), bot_id=bid)
+        st.x("INSERT INTO jobs(post_id,page_id,page_name,dry,status,created_at,updated_at) VALUES(?,?,?,?,?,0,0)",
+             (pid, 1, "A", 0, "running"))
+        st.x("INSERT INTO jobs(post_id,page_id,page_name,dry,status,created_at,updated_at) VALUES(?,?,?,?,?,0,0)",
+             (pid, 1, "A", 1, "running"))
+        st.c.close()
+        st = Store(db)
+        got = {j["dry"]: j for j in st.q("SELECT * FROM jobs WHERE post_id=?", (pid,))}
+        assert got[0]["status"] == "failed" and "Kiểm tra Page" in got[0]["error"] and got[1]["status"] == "queued"
+        st.c.close()
+
+
+def up_text(chat, mid):
+    return tg.parse({"update_id": mid, "message": {"message_id": mid, "chat": chat, "from": {"id": 2},
+                                                   "date": 1, "text": "x"}})
+
+
+def test_host_guard():
+    from fastapi.testclient import TestClient
+    from teletofb import web
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        c = TestClient(web.create(st, worker.Worker(st)), base_url="http://127.0.0.1:8766")
+        assert c.get("/api/logs").status_code == 200
+        assert c.get("/api/logs", headers={"host": "evil.example:8766"}).status_code == 403
+        assert c.post("/api/settings", json={}).status_code == 403                 # thiếu X-TT
+        st.c.close()
+
+
+def test_render():
+    cfg = {"template": "{text}\n\nNguồn: {chat}", "strip_links": True}
+    out = worker.render("Tin hay https://t.me/abc/12 từ @kenhxyz nhé", "Nhóm A", cfg)
+    assert "t.me" not in out and "@kenhxyz" not in out and out.endswith("Nguồn: Nhóm A")
+    assert worker.render("a@b.com", "", {"template": "{text}", "strip_links": True}) == "a@b.com"
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

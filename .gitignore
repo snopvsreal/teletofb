@@ -1,0 +1,15 @@
+# Dữ liệu người dùng: token bot, API hash, phiên đăng nhập, hồ sơ trình duyệt, ảnh/video, CSDL — KHÔNG đưa lên git
+data/
+*.session
+*.db
+*.db-wal
+*.db-shm
+
+# Môi trường / bản dựng
+.venv/
+__pycache__/
+*.py[cod]
+dist/
+build/
+installer/out/
+*.log

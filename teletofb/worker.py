@@ -1,0 +1,560 @@
+"""Chạy nền:
+- tgweb-poll : mỗi vài phút mở Telegram Web (tài khoản của bạn, hồ sơ ShardX) đọc tin mới của nhóm / kênh nguồn
+- bots       : mỗi bot Telegram 1 luồng lấy bài qua Bot API; bài của bot nào đăng lên Page gắn với bot đó
+- fb-post    : đăng lần lượt từng bài lên Fanpage
+- login      : cửa sổ đăng nhập Facebook / Telegram (mỗi tài khoản 1 luồng)"""
+from __future__ import annotations
+
+import contextlib
+import re
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from . import bigfile, browsers, fb, tg, tgapi, tgweb
+from .store import DATA, LOGS, MEDIA, Store
+
+state = {"poll": "Đã dừng", "poll_error": "", "bot": None, "web": "", "web_error": "", "post": "", "post_error": "",
+         "next_at": 0, "web_next": 0}
+login_state: dict[int, dict] = {}       # account_id -> {state: running|done|error, step, msg}
+_wake = threading.Event()
+_web_wake = threading.Event()
+bot_state: dict[int, dict] = {}      # bot_id -> {status, error}
+api_login_state: dict = {}           # lấy API ID/Hash: {state: running|done|error, step, msg}
+
+
+def acc_dir(aid: int) -> Path:
+    return DATA / "accounts" / str(int(aid))
+
+
+def render(text: str, chat: str, cfg: dict) -> str:
+    """Nội dung đăng Facebook = mẫu trong Cài đặt áp vào chữ của bài Telegram."""
+    if cfg.get("strip_links"):
+        text = re.sub(r"https?://(t\.me|telegram\.me)/\S+", "", text)
+        text = re.sub(r"(?<![\w@])@[A-Za-z][A-Za-z0-9_]{3,}", "", text)
+        text = re.sub(r"[ \t]+\n", "\n", text)
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    tpl = cfg.get("template") or "{text}"
+    return tpl.replace("{text}", text).replace("{chat}", chat or "").strip()
+
+
+class Worker:
+    def __init__(self, st: Store):
+        self.st = st
+        self.stop = threading.Event()
+        self._clients: dict[int, tg.Bot] = {}
+        self._me_ok: set[int] = set()       # bot đã hỏi getMe trong lần chạy này
+        self._web_lock = threading.Lock()
+        self._acc_locks: dict[int, threading.Lock] = {}
+        self._dl_locks: dict[int, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+
+    def start(self):
+        browsers.install_engine_background()
+        for target, name in ((self._bots_loop, "bots"), (self._web_loop, "tgweb-poll"),
+                             (self._post_loop, "fb-post")):
+            threading.Thread(target=target, daemon=True, name=name).start()
+
+    # ---------------- đăng nhập ----------------
+    def start_login(self, aid: int) -> None:
+        acc = self.st.account(aid)
+        if not acc:
+            raise ValueError("Không có tài khoản này")
+        if (login_state.get(aid) or {}).get("state") == "running":
+            return
+        login_state[aid] = {"state": "running", "step": "Chuẩn bị hồ sơ trình duyệt", "msg": ""}
+
+        def step(s):
+            login_state[aid]["step"] = s
+
+        def run():
+            d = acc_dir(aid)
+            try:
+                if not browsers.engine_installed():
+                    step("Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…")
+                browsers.ensure_profile(d, f"teletofb · {acc['kind']} · #{aid}")
+                if acc["kind"] == "facebook":
+                    res = fb.login(d, step)
+                    self.st.set_pages(aid, res["pages"])
+                    fb_name = res.get("fb_name") or (f"Facebook {res['fb_user']}" if res.get("fb_user") else "")
+                    self.st.update_account(aid, status="logged_in", name=fb_name or acc["name"],
+                                           info={**acc["info"], "fb_user": res.get("fb_user", "")})
+                    msg = f"Đã đăng nhập, tìm thấy {len(res['pages'])} Page"
+                else:
+                    with self._web_lock:
+                        res = tgweb.login(d, step)
+                    self.st.update_account(aid, status="logged_in", name=res.get("name") or acc["name"],
+                                           info={**acc["info"], "user_id": res["user_id"], "chats": res["chats"]})
+                    msg = f"Đã đăng nhập, thấy {len(res['chats'])} nhóm / kênh / chat"
+                login_state[aid] = {"state": "done", "step": "", "msg": msg}
+                new = self.st.account(aid)
+                ch = browsers.get_choice(d)
+                if ch and new:          # tên hồ sơ trình duyệt theo tên thật của tài khoản
+                    browsers.write_meta(ch["profile_id"], name=f"teletofb · {acc['kind']} · {new['name']}")
+                self.st.log(f"Tài khoản {acc['name']}: {msg}")
+            except Exception as e:      # noqa: BLE001
+                login_state[aid] = {"state": "error", "step": "", "msg": str(e)[:400]}
+                self.st.log(f"Đăng nhập {acc['name']} lỗi: {e}", "error")
+        threading.Thread(target=run, daemon=True, name=f"login-{aid}").start()
+
+    def start_api_login(self) -> None:
+        """Nút 'Đăng nhập để lấy tự động': mở my.telegram.org, chờ người dùng đăng nhập, lưu API ID + Hash."""
+        if api_login_state.get("state") == "running":
+            return
+        api_login_state.clear()
+        api_login_state.update(state="running", step="Chuẩn bị trình duyệt", msg="")
+
+        def step(s):
+            api_login_state["step"] = s
+
+        def run():
+            d = DATA / "tgapi"
+            try:
+                if not browsers.engine_installed():
+                    step("Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…")
+                browsers.ensure_profile(d, "teletofb · my.telegram.org", vietnamese=False)
+                res = tgapi.fetch(d, step)
+                self.st.set(tg_api_id=res["api_id"], tg_api_hash=res["api_hash"])
+                if self.st.get("tg_api_id") != res["api_id"]:
+                    raise RuntimeError("Lấy được mã nhưng không lưu được vào cài đặt")
+                api_login_state.update(state="done", step="", msg=f"Đã lấy API ID {res['api_id']} — file lớn sẽ tự tải")
+                self.st.log(f"Đã lấy API ID {res['api_id']} từ my.telegram.org")
+            except Exception as e:      # noqa: BLE001
+                api_login_state.update(state="error", step="", msg=str(e)[:400])
+                self.st.log(f"Lấy API ID lỗi: {e}", "error")
+        threading.Thread(target=run, daemon=True, name="tgapi-login").start()
+
+    def open_browser(self, aid: int) -> None:
+        acc = self.st.account(aid)
+        ch = browsers.get_choice(acc_dir(aid))
+        if not acc or not ch:
+            raise ValueError("Tài khoản chưa có hồ sơ trình duyệt — bấm Đăng nhập")
+        url = "https://www.facebook.com/" if acc["kind"] == "facebook" else tgweb.URL
+        browsers.open_window(ch["profile_id"], url)
+
+    def delete_account(self, aid: int) -> None:
+        browsers.delete_profile(acc_dir(aid))
+        self.st.delete_account(aid)
+
+    # ---------------- Telegram Web (tài khoản) ----------------
+    def _web_loop(self):
+        while not self.stop.is_set():
+            cfg = self.st.settings()
+            every = max(1.0, float(cfg.get("tg_poll_min") or 3)) * 60
+            if any(a["status"] == "logged_in" for a in self.st.accounts("telegram")):
+                state["web_next"] = 0
+                try:
+                    self.poll_web(cfg)
+                except Exception as e:      # noqa: BLE001
+                    state["web_error"] = str(e)[:300]
+                    self.st.log(f"Telegram Web: {e}", "error")
+                state["web_next"] = int(time.time() + every)
+                _web_wake.wait(every)
+            else:
+                state["web"], state["web_next"] = "", 0
+                _web_wake.wait(3)
+            _web_wake.clear()
+
+    def poll_web(self, cfg: dict):
+        accs = [a for a in self.st.accounts("telegram") if a["status"] == "logged_in"]
+        state["web_error"] = ""
+        for a in accs:
+            srcs = self.st.sources(a["id"])
+            if not srcs:
+                continue
+            state["web"] = f"Đang đọc {len(srcs)} nhóm/kênh của {a['name']}"
+            take = 0 if cfg.get("skip_old", True) else 3
+            with self._web_lock:
+                res = tgweb.read_new(acc_dir(a["id"]), srcs, MEDIA / "web", first_take=take,
+                                     headless=not cfg.get("show_browser"),
+                                     on_step=lambda s: state.update(web=s))
+            for s in srcs:
+                r = res.get(s["id"])
+                if not r:
+                    continue
+                if r["error"]:
+                    self.st.update_source(s["id"], error=r["error"], checked_at=int(time.time()))
+                    state["web_error"] = f"{s['title']}: {r['error']}"
+                    if "đăng xuất" in r["error"]:
+                        self.st.update_account(a["id"], status="expired")
+                    continue
+                self.st.update_source(s["id"], last_id=r["last_id"], error=None, checked_at=int(time.time()))
+                for p in r["posts"]:
+                    pid = self.st.add_web_post({**s, "account_id": a["id"]}, p)
+                    if pid:
+                        self.st.log(f"Nhận bài #{pid} từ {s['title']}")
+                        if cfg.get("auto_post") and not any(m.get("error") for m in p["media"]):
+                            try:
+                                self.approve(pid)
+                            except ValueError as e:
+                                self.st.log(f"Bài #{pid}: chưa tự đăng được — {e}", "error")
+        state["web"] = ""
+
+    # ---------------- Bot Telegram (nhiều bot, mỗi bot đăng lên Page riêng) ----------------
+    def client(self, bid: int) -> tg.Bot:
+        b = self.st.bot(bid)
+        if not b:
+            raise ValueError("Không có bot này")
+        old = self._clients.get(bid)
+        if old is None or old.token != b["token"]:
+            if old:
+                old.close()
+            old = self._clients[bid] = tg.Bot(b["token"])
+        return old
+
+    def _bots_loop(self):
+        """Giữ mỗi bot đang bật 1 luồng đọc tin; gom album xong thì chuyển bài sang chờ duyệt."""
+        threads: dict[int, threading.Thread] = {}
+        while not self.stop.is_set():
+            cfg = self.st.settings()
+            try:
+                self._finalize(cfg)
+            except Exception as e:      # noqa: BLE001
+                self.st.log(f"Lỗi xử lý bài: {e}", "error")
+            for b in self.st.bots():
+                t = threads.get(b["id"])
+                if b["enabled"] and (t is None or not t.is_alive()):
+                    threads[b["id"]] = threading.Thread(target=self._bot_loop, args=(b["id"],), daemon=True,
+                                                        name=f"bot-{b['id']}")
+                    threads[b["id"]].start()
+            n = sum(1 for b in self.st.bots() if b["enabled"])
+            state["poll"] = f"{n} bot đang bật" if n else "Không bot nào bật"
+            time.sleep(2)
+
+    def _bot_loop(self, bid: int):
+        self._me_ok.discard(bid)
+        while not self.stop.is_set():
+            b = self.st.bot(bid)
+            if not b or not b["enabled"]:
+                bot_state.pop(bid, None)
+                return
+            if bid not in self._me_ok:          # mỗi lần luồng chạy: hỏi lại tên + bot có tắt privacy không
+                try:
+                    self.refresh_me(bid)
+                except Exception as e:      # noqa: BLE001
+                    bot_state[bid] = {"status": "Lỗi", "error": str(e)[:300]}
+                    self.stop.wait(15)
+                    continue
+            try:
+                bot = self.client(bid)
+                if not b["offset"]:
+                    if self.st.get("skip_old"):
+                        self._skip_backlog(bid, bot)
+                        continue
+                bot_state[bid] = {"status": "Đang nghe", "error": ""}
+                for u in bot.updates(b["offset"] or None, wait=20):
+                    self._ingest(bid, u)
+                    self.st.update_bot(bid, offset=int(u["update_id"]) + 1)
+            except Exception as e:      # noqa: BLE001
+                msg = str(e) if isinstance(e, tg.TGError) else f"{type(e).__name__}: {e}"
+                bot_state[bid] = {"status": "Lỗi", "error": msg[:300]}
+                self.st.log(f"Bot @{b['username'] or bid}: {msg}", "error")
+                self.stop.wait(15)
+
+    def _skip_backlog(self, bid: int, bot: tg.Bot):
+        ups = bot.updates(-1, wait=0)
+        self.st.update_bot(bid, offset=(int(ups[-1]["update_id"]) + 1) if ups else 1)
+        for u in ups:
+            self._note_chat(bid, u)
+            m = tg.parse(u)
+            if m:
+                self.st.see_bot_chat(bid, m["chat_id"], m["chat_title"], m["chat_type"])
+        self.st.log(f"Bot #{bid}: đã bỏ qua tin cũ — chỉ lấy bài gửi từ bây giờ")
+
+    def refresh_me(self, bid: int) -> dict:
+        me = self.client(bid).me()
+        self.st.update_bot(bid, username=me.get("username") or "", name=me.get("first_name") or "",
+                           read_all=int(bool(me.get("can_read_all_group_messages"))))
+        self._me_ok.add(bid)
+        return me
+
+    def _note_chat(self, bid: int, u: dict) -> bool:
+        """Ghi lại nhóm / kênh bot đang ở. Trả True nếu update chỉ là sự kiện thêm / đổi quyền bot (không phải bài)."""
+        ev = tg.member_event(u)
+        if ev:
+            self.st.set_bot_chat(bid, ev["chat_id"], ev["title"], ev["type"], member=ev["status"])
+            b = self.st.bot(bid) or {}
+            what = {"administrator": "được cấp quyền quản trị viên ở", "creator": "là chủ của",
+                    "member": "được thêm vào", "restricted": "bị hạn chế quyền ở",
+                    "left": "đã rời", "kicked": "bị xoá khỏi"}.get(ev["status"], f"đổi quyền ({ev['status']}) ở")
+            self.st.log(f"Bot @{b.get('username') or bid} {what} {ev['title']}")
+            return True
+        c = tg.chat_of(u)
+        if c:
+            self.st.set_bot_chat(bid, c["chat_id"], c["title"], c["type"])
+        return False
+
+    def check_chats(self, bid: int) -> int:
+        """Hỏi Telegram quyền hiện tại của bot ở mọi nhóm / kênh đã biết (nút 'Kiểm tra quyền')."""
+        bot = self.client(bid)
+        self.refresh_me(bid)
+        n = 0
+        for c in self.st.bot_chats(bid):
+            if c["type"] == "private":
+                continue
+            r = bot.my_status(c["chat_id"])
+            self.st.set_bot_chat(bid, c["chat_id"], r.get("title") or "", r.get("type") or "", member=r["status"])
+            n += 1
+        return n
+
+    def _ingest(self, bid: int, u: dict):
+        if self._note_chat(bid, u):
+            return
+        m = tg.parse(u)
+        if not m:
+            return
+        self.st.see_bot_chat(bid, m["chat_id"], m["chat_title"], m["chat_type"])
+        b = self.st.bot(bid)
+        allow = [str(x) for x in (b or {}).get("chat_filter") or []]
+        if allow and m["chat_id"] not in allow:
+            return
+        pid = self.st.add_message(m, bot_id=bid)
+        self.st.log(f"Bot @{(b or {}).get('username') or bid}: nhận bài #{pid} từ {m['chat_title']}")
+
+    def notify(self, post: dict, text: str) -> None:
+        """Bot trả lời trong Telegram (đúng chat đã gửi bài, trả lời tin gốc). Không gửi vào kênh; bot tắt phản hồi thì thôi.
+        Chạy nền, lỗi gửi chỉ ghi nhật ký — không làm hỏng việc lấy / đăng bài."""
+        bid = post.get("bot_id")
+        b = self.st.bot(bid) if bid else None
+        if not b or not b.get("notify") or self.st.chat_type(bid, post["chat_id"]) not in ("private", "group", "supergroup"):
+            return
+
+        def run():
+            try:
+                self.client(bid).send(post["chat_id"], text, reply_to=(post.get("msg_ids") or [None])[0])
+            except Exception as e:      # noqa: BLE001
+                self.st.log(f"Bot @{b['username']}: không gửi được phản hồi — {e}", "error")
+        threading.Thread(target=run, daemon=True, name=f"notify-{bid}").start()
+
+    def _finalize(self, cfg: dict):
+        """Album của bot đã đủ ảnh -> tải về, chuyển sang chờ duyệt (hoặc tự vào hàng đăng)."""
+        # chờ đủ lâu để gom album (6 s) / tin liên tiếp của cùng người gửi (merge_sec) rồi mới chốt bài
+        for p in self.st.collecting_ready(max(6.0, float(cfg.get("merge_sec") or 0))):
+            try:
+                errs = self._download(p)
+            except Exception as e:      # noqa: BLE001 — 1 bài lỗi không được chặn các bài sau
+                errs = [f"Tải ảnh/video lỗi: {type(e).__name__}: {str(e)[:200]}"]
+                self.st.update_post(p["id"], error=errs[0])
+                self.st.log(f"Bài #{p['id']}: {errs[0]}", "error")
+            if not self.st.finish_collecting(p["id"]):
+                continue                    # người dùng đã Bỏ qua / gộp bài này trong lúc tải -> giữ nguyên
+            p = self.st.post(p["id"]) or p
+            names = [x["name"] for x in self.st.pages() if x["id"] in set(self.default_pages(p["id"]))]
+            queued = False
+            if cfg.get("auto_post") and not errs:
+                try:
+                    queued = bool(self.approve(p["id"]))
+                except ValueError as e:
+                    self.st.log(f"Bài #{p['id']}: chưa tự đăng được — {e}", "error")
+            n = len(p["media"])
+            msg = f"📥 teletofb đã nhận bài #{p['id']}" + (f" ({n} ảnh/video)" if n else "") + ".\n"
+            if errs:
+                msg += "⚠️ Không tải được: " + "; ".join(errs)[:300] + "\n"
+            if not names:
+                msg += "Bot chưa gắn Fanpage nào — chọn Page trong teletofb."
+            elif queued:
+                msg += "Đang chờ đăng lên: " + ", ".join(names)
+            else:
+                msg += "Chờ duyệt trong teletofb, sẽ đăng lên: " + ", ".join(names)
+            self.notify(p, msg)
+
+    def _download(self, p: dict) -> list[str]:
+        """Tải ảnh/video còn thiếu của bài. Khoá theo bài: nút Tải lại / lượt đăng / chốt bài không tải trùng 1 file."""
+        with self._locks_guard:
+            lock = self._dl_locks.setdefault(int(p["id"]), threading.Lock())
+        with lock:
+            p = self.st.post(p["id"]) or p      # đọc lại sau khi chờ khoá: có thể lượt khác đã tải xong
+            return self._download_locked(p)
+
+    def _download_locked(self, p: dict) -> list[str]:
+        media = p["media"]
+        folder = MEDIA / str(p["id"])
+        try:
+            bot = self.client(p["bot_id"]) if p.get("bot_id") else None
+        except ValueError:
+            bot = None
+        for i, m in enumerate(media):
+            if (m.get("path") and Path(m["path"]).is_file()) or not m.get("file_id"):
+                continue
+            m.pop("path", None)
+            if bot is None:
+                m["error"] = "Bot nhận bài này đã bị xoá — không tải được ảnh/video"
+                continue
+            ext = Path(m.get("name") or "").suffix or (".jpg" if m["kind"] == "photo" else ".mp4")
+            dest = folder / f"{i + 1:02d}{ext}"
+            big = bool(m.get("size") and m["size"] > tg.MAX_DOWNLOAD)
+            try:
+                if not big:
+                    try:
+                        m["path"] = str(bot.download(m["file_id"], dest))
+                    except tg.TGError as e:
+                        if "too big" not in str(e).lower():
+                            raise
+                        big = True                  # size không có sẵn mà Telegram báo quá lớn -> đường MTProto
+                if big:
+                    cfg = self.st.settings()
+                    self.st.log(f"Bài #{p['id']}: tải file lớn ({(m.get('size') or 0) / 1e6:.0f} MB) qua MTProto…")
+                    m["path"] = str(bigfile.download(bot.token, cfg.get("tg_api_id"), cfg.get("tg_api_hash"),
+                                                     m["file_id"], dest))
+                m.pop("error", None)
+            except (tg.TGError, bigfile.BigFileError) as e:
+                m["error"] = str(e)
+            except OSError as e:                    # đầy ổ / file bị khoá…: ghi lỗi vào file, không làm chết luồng
+                m["error"] = f"Lỗi ghi file: {e}"[:300]
+        errs = [m["error"] for m in media if m.get("error")]
+        self.st.set_media(p["id"], media, None)
+        return errs
+
+    # ---------------- Facebook ----------------
+    def default_pages(self, pid: int) -> list[int]:
+        """Page mặc định của bài = Page gắn với bot đã nhận bài."""
+        post = self.st.post(pid)
+        if post and post.get("bot_id"):
+            b = self.st.bot(post["bot_id"])
+            return b["page_ids"] if b else []       # bot đã bị xoá -> không đoán Page (tránh đăng nhầm)
+        return list(self.st.get("page_ids") or [])
+
+    def approve(self, pid: int, page_ids: list[int] | None = None, dry: bool = False, again: bool = False) -> int:
+        ids = {int(x) for x in (self.default_pages(pid) if page_ids is None else page_ids)}
+        pages = [p for p in self.st.pages() if p["id"] in ids]
+        if not pages:
+            raise ValueError("Bot của bài này chưa gắn Fanpage nào (tab Tài khoản › bot › tick Page)")
+        n = self.st.add_jobs(pid, pages, dry=dry, again=again)
+        if n:
+            self.st.log(f"Bài #{pid}: {'thử (không đăng)' if dry else 'chờ đăng lại' if again else 'chờ đăng'} lên " +
+                        ", ".join(p["name"] for p in pages))
+        _wake.set()
+        return n
+
+    def _post_loop(self):
+        while not self.stop.is_set():
+            _wake.wait(3)
+            _wake.clear()
+            job = self.st.next_job()
+            if not job:
+                state["post"], state["next_at"] = "", 0
+                continue
+            cfg = self.st.settings()
+            if not job["dry"]:
+                wait_until = self.st.last_real_post_ts() + max(0, float(cfg.get("interval_min") or 0)) * 60
+                if time.time() < wait_until:
+                    state["post"] = f"Chờ tới lượt đăng tiếp (nghỉ {cfg.get('interval_min')} phút giữa 2 bài)"
+                    state["next_at"] = int(wait_until)
+                    continue
+            state["next_at"] = 0
+            try:
+                self._run_job(job, cfg)
+            except Exception as e:      # noqa: BLE001 — luồng đăng không bao giờ được chết
+                self.st.update_job(job["id"], status="failed", error=f"Lỗi trong tool: {type(e).__name__}: {e}"[:800])
+                self.st.log(f"Việc đăng #{job['id']} lỗi trong tool: {e}", "error")
+                state["post"] = ""
+
+    def _run_job(self, job: dict, cfg: dict):
+        post = self.st.post(job["post_id"])
+        page = self.st.page(job["page_id"])
+        jid = job["id"]
+        if not post or not page:
+            self.st.update_job(jid, status="failed", error="Bài hoặc Page không còn (tài khoản Facebook đã bị xoá?)")
+            return
+        self.st.update_job(jid, status="running", error=None)
+        label = f"Bài #{post['id']} → {page['name']}" + (" (thử)" if job["dry"] else "")
+        if any(m.get("file_id") and not (m.get("path") and Path(m["path"]).is_file()) for m in post["media"]):
+            self._download(post)                # bài từ bot tải hỏng lúc nhận -> tải lại
+            post = self.st.post(post["id"])
+        bad = [m.get("error") or "chưa tải được" for m in post["media"]
+               if not (m.get("path") and Path(m["path"]).is_file())]
+        if bad:
+            self.st.update_job(jid, status="failed", error="Thiếu ảnh/video: " + "; ".join(bad)[:500])
+            self.st.log(f"{label}: LỖI — thiếu ảnh/video", "error")
+            if not job["dry"]:
+                self.notify(post, f"❌ Bài #{post['id']} chưa đăng lên {page['name']}: thiếu ảnh/video — " +
+                            "; ".join(bad)[:300])
+            return
+        files = [Path(m["path"]) for m in post["media"]]
+        text = render(post["text"], post["chat_title"], cfg)
+
+        def step(s: str):
+            state["post"] = f"{label}: {s}"
+        try:
+            reel = fb.reel_parts(files) if cfg.get("video_as_reel", True) else None
+            with self._acc_lock(page["account_id"]):
+                if reel:            # 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
+                    label += " (Reel)"
+                    res = fb.publish_reel(acc_dir(page["account_id"]), page["asset_id"], page["name"], text,
+                                          reel[0], reel[1], LOGS, show_browser=bool(cfg.get("show_browser")),
+                                          dry_run=bool(job["dry"]), on_step=step)
+                else:
+                    res = fb.publish(acc_dir(page["account_id"]), page["asset_id"], page["name"], text, files, LOGS,
+                                     show_browser=bool(cfg.get("show_browser")), dry_run=bool(job["dry"]),
+                                     on_step=step)
+            self.st.update_job(jid, status="dry_ok" if job["dry"] else "done", url=res.get("url") or None,
+                               shot=res.get("shot") or None)
+            self.st.log(f"{label}: " + ("đi hết các bước, chưa bấm Đăng" if job["dry"] else
+                                        "đã đăng" + (f" — {res['url']}" if res.get("url") else "")))
+            state["post_error"] = ""
+            if not job["dry"]:
+                if res.get("url"):
+                    self.notify(post, f"✅ Bài #{post['id']} đã đăng lên {page['name']}\n{res['url']}")
+                else:
+                    self.notify(post, f"✅ Bài #{post['id']} đã đăng lên {page['name']}\n"
+                                      "Facebook đang xử lý bài (video cần vài phút) — link sẽ gửi sau.")
+                    threading.Thread(target=self._late_link, daemon=True, name=f"link-{jid}",
+                                     args=(jid, post, page, text, res.get("posted_at") or int(time.time()))).start()
+        except Exception as e:      # noqa: BLE001
+            msg = str(e) or type(e).__name__
+            self.st.update_job(jid, status="failed", error=msg[:800], shot=getattr(e, "shot", "") or None)
+            self.st.log(f"{label}: LỖI — {msg}", "error")
+            if not job["dry"]:
+                self.notify(post, f"❌ Bài #{post['id']} đăng lên {page['name']} bị lỗi: {msg[:300]}")
+            state["post_error"] = f"{label}: {msg}"
+            if "hết" in msg and "Phiên Facebook" in msg:
+                self.st.update_account(page["account_id"], status="expired")
+        finally:
+            state["post"] = ""
+            try:
+                self._cleanup()
+            except Exception as e:      # noqa: BLE001 — dọn file lỗi (file đang mở…) không ảnh hưởng việc đăng
+                print("Dọn ảnh/video cũ lỗi:", e, flush=True)
+
+    def _acc_lock(self, aid: int) -> threading.Lock:
+        """1 việc trình duyệt / tài khoản Facebook tại 1 thời điểm (đăng bài vs tìm lại link)."""
+        with self._locks_guard:
+            return self._acc_locks.setdefault(int(aid), threading.Lock())
+
+    def _late_link(self, jid: int, post: dict, page: dict, text: str, since: int):
+        """Bài chưa có link ngay (video đang xử lý): tìm lại sau 1, 2, 4, 8 phút; thấy thì lưu + báo Telegram."""
+        label = f"Bài #{post['id']} → {page['name']}"
+        for delay in (60, 120, 240, 480):
+            if self.stop.wait(delay):
+                return
+            try:
+                with self._acc_lock(page["account_id"]):
+                    url = fb.find_link(acc_dir(page["account_id"]), page["asset_id"], text, since)
+            except Exception as e:      # noqa: BLE001
+                print(f"{label}: tìm link lỗi: {e}", flush=True)
+                url = ""
+            if url:
+                self.st.update_job(jid, touch=False, url=url)
+                self.st.log(f"{label}: đã có link — {url}")
+                self.notify(post, f"🔗 Link bài #{post['id']} trên {page['name']}:\n{url}")
+                return
+        self.st.log(f"{label}: 15 phút vẫn chưa thấy bài trong mục Đã đăng — kiểm tra Page", "error")
+        self.notify(post, f"⚠️ Bài #{post['id']}: sau 15 phút vẫn chưa thấy bài trên {page['name']} — "
+                          "Facebook có thể còn xử lý video hoặc bài bị lỗi, kiểm tra mục Đã đăng của Page.")
+
+    def _cleanup(self):
+        """Xoá ảnh/video của bài đã đăng xong hết > 3 ngày."""
+        old = time.time() - 3 * 86400
+        for p in self.st.q("SELECT p.id, p.media FROM posts p WHERE p.created_at < ? AND p.status IN "
+                           "('queued','skipped') AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.post_id=p.id AND "
+                           "j.status IN ('queued','running','failed'))", (old,)):
+            shutil.rmtree(MEDIA / str(p["id"]), ignore_errors=True)
+            import json
+            for m in json.loads(p["media"] or "[]"):
+                # bài gộp: ảnh có thể nằm ở thư mục của bài đã gộp vào -> xoá theo từng file (chỉ trong MEDIA)
+                f = Path(m["path"]) if m.get("path") else None
+                if f and f.is_file() and MEDIA.resolve() in f.resolve().parents:
+                    f.unlink(missing_ok=True)
+                    with contextlib.suppress(OSError):
+                        f.parent.rmdir()            # thư mục trống thì xoá luôn

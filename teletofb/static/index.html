@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>teletofb</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--line:#e3e6ea;--text:#1d232b;--mute:#667085;--acc:#0f766e;--acc2:#e6f4f2;
+  --red:#b42318;--red2:#fdecea;--amber:#9a6700;--amber2:#fff6e0;--blue:#175cd3;--blue2:#eaf1fd;--r:10px}
+@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1b1e23;--line:#2c3138;--text:#e7e9ec;--mute:#98a2b3;
+  --acc:#2bb3a3;--acc2:#16302d;--red:#f97066;--red2:#3a1d1b;--amber:#f5c04a;--amber2:#352b12;--blue:#84adff;--blue2:#1a2538}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0;font-weight:700}
+header h1 span{color:var(--acc)}
+nav{display:flex;gap:4px}
+nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--mute);font:inherit;cursor:pointer}
+nav button.on{background:var(--acc2);color:var(--acc);font-weight:600}
+.grow{flex:1}
+.status{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:13px;max-width:420px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.dot{width:8px;height:8px;border-radius:50%;background:#98a2b3;flex:none}
+.dot.ok{background:#12b76a}.dot.err{background:var(--red)}
+main{max-width:1060px;margin:0 auto;padding:20px}
+button.b{border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 14px;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
+button.b:hover{border-color:var(--mute)}
+button.p{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.d{color:var(--red)}
+button:disabled{opacity:.5;cursor:default}
+button.sm{padding:4px 10px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 4px}
+.card h3{font-size:14px;margin:0}
+.hint{color:var(--mute);font-size:13px;margin:0 0 12px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input[type=text],input[type=password],input[type=number],input[type=search],textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+input:focus,textarea:focus{outline:2px solid var(--acc2);border-color:var(--acc)}
+textarea{width:100%;resize:vertical;min-height:70px}
+label.ck{display:flex;gap:10px;align-items:flex-start;padding:8px 0;cursor:pointer}
+label.ck input{margin-top:3px;accent-color:var(--acc)}
+label.ck small{display:block;color:var(--mute)}
+.list{border:1px solid var(--line);border-radius:8px;max-height:300px;overflow:auto}
+.list label.ck{padding:7px 12px;border-bottom:1px solid var(--line)}
+.list label.ck:last-child{border-bottom:0}
+.empty{color:var(--mute);padding:24px;text-align:center}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:4px 12px;cursor:pointer;font:inherit;font-size:13px;color:var(--mute)}
+.chip.on{border-color:var(--acc);color:var(--acc);background:var(--acc2);font-weight:600}
+.post{display:grid;gap:10px}
+.meta{display:flex;gap:10px;align-items:center;color:var(--mute);font-size:13px;flex-wrap:wrap}
+.meta b{color:var(--text)}
+.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mute);white-space:nowrap}
+.tag.ok{background:var(--acc2);color:var(--acc);border-color:transparent}
+.tag.err{background:var(--red2);color:var(--red);border-color:transparent}
+.tag.run{background:var(--blue2);color:var(--blue);border-color:transparent}
+.tag.wait{background:var(--amber2);color:var(--amber);border-color:transparent}
+.media{display:flex;gap:8px;flex-wrap:wrap}
+.media img,.media video{width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:#000}
+.media .miss{width:120px;height:120px;border-radius:8px;border:1px dashed var(--red);color:var(--red);font-size:12px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px}
+.text{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;padding:10px 12px;background:var(--bg);border-radius:8px}
+.jobs{display:flex;flex-direction:column;gap:6px}
+.job{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
+.job .err{color:var(--red);flex-basis:100%;font-size:12.5px}
+a{color:var(--blue)}
+.banner{padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:13.5px}
+.banner.err{background:var(--red2);color:var(--red)}
+.banner.info{background:var(--blue2);color:var(--blue)}
+.log{font:12.5px/1.6 Consolas,monospace;white-space:pre-wrap}
+.log .error{color:var(--red)}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--card);padding:9px 16px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none;max-width:80vw;z-index:9}
+.toast.on{opacity:1}
+.sw{position:relative;width:38px;height:22px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw span{position:absolute;inset:0;background:var(--line);border-radius:99px;cursor:pointer;transition:.15s}
+.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
+.sw input:checked+span{background:var(--acc)}
+.sw input:checked+span:before{transform:translateX(16px)}
+.grp{font-size:12px;color:var(--mute);padding:8px 12px 4px;background:var(--bg);text-transform:uppercase;letter-spacing:.4px}
+.acc{border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-top:12px}
+.acc .head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.step{font-size:13px;color:var(--blue);margin-top:8px}
+.step.err{color:var(--red)}.step.ok{color:var(--acc)}
+.pages{font-size:13px;color:var(--mute);margin-top:6px}
+details summary{cursor:pointer;font-weight:600}
+.head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.head-row h2{margin:0}
+.form2{display:grid;grid-template-columns:minmax(120px,180px) minmax(200px,1fr) auto;gap:12px;align-items:end;max-width:640px}
+.field{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}
+.field input{width:100%;font-weight:400}
+.auto-api{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:4px}
+.or{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:12px;margin:16px 0 12px;max-width:640px}
+.or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
+.howto{margin-top:14px;font-size:13px}
+.howto summary{font-weight:400;color:var(--blue)}
+.howto ol{margin:8px 0 0;padding-left:20px;color:var(--mute);line-height:1.8}
+@media (max-width:600px){.form2{grid-template-columns:1fr}}
+code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:12.5px}
+</style>
+</head>
+<body>
+<header>
+  <h1>tele<span>to</span>fb</h1>
+  <nav>
+    <button data-tab="posts" class="on">Bài viết</button>
+    <button data-tab="bots">Bot → Page</button>
+    <button data-tab="accounts">Tài khoản</button>
+    <button data-tab="settings">Cài đặt</button>
+    <button data-tab="logs">Nhật ký</button>
+  </nav>
+  <div class="grow"></div>
+  <div class="status"><span class="dot" id="dot"></span><span id="pollText">…</span></div>
+</header>
+
+<main>
+  <div id="banners"></div>
+
+  <section id="tab-posts">
+    <div class="row" style="margin-bottom:12px">
+      <div class="chips" id="filters"></div>
+      <div class="grow"></div>
+      <span class="hint" style="margin:0" id="postingText"></span>
+    </div>
+    <div id="posts"></div>
+  </section>
+
+  <section id="tab-bots" hidden>
+    <div class="card">
+      <h2>Bot nào đăng lên Page nào</h2>
+      <p class="hint">Tick Page cho từng bot: bài của bot nào thì đăng lên Page của bot đó. Thêm bot / tài khoản Facebook ở tab <b>Tài khoản</b>.</p>
+      <div id="botList"></div>
+    </div>
+  </section>
+
+  <section id="tab-accounts" hidden>
+    <div class="row" id="accStats" style="margin-bottom:12px"></div>
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Facebook &amp; Fanpage</h2><div class="grow"></div>
+        <button class="b p" data-add="facebook">+ Thêm tài khoản Facebook</button></div>
+      <p class="hint" style="margin:6px 0 0">Mỗi tài khoản 1 trình duyệt vân tay riêng; bạn tự đăng nhập trong cửa sổ mở ra (tool không đọc mật khẩu),
+        xong cửa sổ tự đóng và tool tự tìm các Fanpage tài khoản đó quản lý.</p>
+      <div id="fbAccs"></div>
+    </div>
+    <div class="card">
+      <h2>Bot Telegram</h2>
+      <p class="hint">Bot lấy bài <b>gửi / chuyển tiếp cho bot</b> và bài trong <b>nhóm / kênh có bot làm quản trị viên</b>. Tạo bot ở <b>@BotFather</b>
+        rồi dán token. Bot chỉ thấy tin đến sau khi được thêm, và chỉ tải được ảnh/video ≤ 20 MB.</p>
+      <div class="row">
+        <input type="password" id="token" placeholder="Dán token bot: 123456789:AAH…" style="flex:1;min-width:260px" autocomplete="off">
+        <button class="b p" id="addBot">+ Thêm bot</button>
+      </div>
+      <div id="botAccs"></div>
+      <div id="tgAccs"></div>
+    </div>
+  </section>
+
+  <section id="tab-settings" hidden>
+    <div class="card">
+      <h2>Cách đăng</h2>
+      <label class="ck"><input type="checkbox" id="auto_post"><div>Tự động đăng bài mới<small>Bật: bài mới nhận từ bot tự vào hàng đăng lên Page của bot (bài đang chờ duyệt từ trước không tự đăng).
+  Tắt: bài mới nằm ở “Chờ duyệt”, bạn xem / sửa chữ rồi bấm Đăng.</small></div></label>
+      <label class="ck"><input type="checkbox" id="video_as_reel"><div>Bài có video: đăng thành Reel<small>Bài có 1 video (kèm tối đa 1 ảnh) được đăng thành Reel, ảnh dùng làm ảnh bìa (hình thu nhỏ) của video.
+  Tắt: đăng như bài viết thường, ảnh và video nằm chung một bài.</small></div></label>
+      <label class="ck"><input type="checkbox" id="strip_links"><div>Bỏ link t.me và @username khỏi nội dung</div></label>
+      <label class="ck"><input type="checkbox" id="skip_old"><div>Bot mới: bỏ qua tin cũ<small>Lần đầu dán token, bỏ các tin bot đã nhận trước đó; chỉ lấy bài mới từ lúc này.</small></div></label>
+      <label class="ck"><input type="checkbox" id="show_browser"><div>Hiện cửa sổ trình duyệt khi chạy tự động<small>Để xem tool làm gì / tìm lỗi. Bình thường chạy ẩn.</small></div></label>
+      <div class="row" style="margin:8px 0">
+        <span>Gộp các tin liên tiếp của cùng người gửi trong</span><input type="number" id="merge_sec" min="0" max="3600" style="width:80px"><span>giây thành 1 bài</span>
+        <span class="hint" style="margin:0">— ảnh 1 tin, chữ 1 tin vẫn ra 1 bài Facebook. 0 = không gộp. Bài hiện ra sau khi hết khoảng chờ này.</span>
+      </div>
+      <div class="row" style="margin:8px 0 14px">
+        <span>Nghỉ giữa 2 lượt đăng Facebook</span><input type="number" id="interval_min" min="0" max="1440" style="width:80px"><span>phút</span>
+      </div>
+      <div style="margin-bottom:6px">Mẫu nội dung <span class="hint">— <code>{text}</code> = chữ của bài Telegram, <code>{chat}</code> = tên nhóm/kênh</span></div>
+      <textarea id="template" rows="4"></textarea>
+      <div class="row" style="margin-top:12px"><button class="b p" id="saveOpts">Lưu cài đặt</button><span class="hint" style="margin:0">Các ô tự lưu ngay khi thay đổi.</span></div>
+    </div>
+
+    <div class="card">
+      <div class="head-row"><h2>Tải video lớn hơn 20 MB</h2><span class="tag" id="apiTag"></span></div>
+      <p class="hint">Telegram chỉ cho bot tải file tối đa 20 MB. Cần API ID và API Hash để tải tới 2 GB — bot vẫn chạy bằng token, tài khoản Telegram chỉ dùng 1 lần để lấy mã.</p>
+      <div class="auto-api">
+        <button class="b p" id="apiLogin">Đăng nhập Telegram để lấy tự động</button>
+        <span class="hint" style="margin:0">Mở cửa sổ my.telegram.org — bạn nhập số điện thoại và mã, tool tự lấy và lưu mã, rồi tự đóng cửa sổ.</span>
+      </div>
+      <div class="step" id="apiStep" hidden></div>
+      <div class="or">hoặc nhập tay</div>
+      <div class="form2">
+        <label class="field"><span>API ID</span>
+          <input type="text" id="tg_api_id" inputmode="numeric" placeholder="vd 1234567" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>API Hash</span>
+          <input type="password" id="tg_api_hash" placeholder="32 ký tự" autocomplete="off" spellcheck="false"></label>
+        <button class="b" id="saveApi">Lưu</button>
+      </div>
+      <details class="howto"><summary>Lấy API ID / API Hash ở đâu?</summary>
+        <ol><li>Mở <b>my.telegram.org</b>, đăng nhập bằng số điện thoại Telegram.</li>
+          <li>Chọn <b>API development tools</b>, điền tên app bất kỳ rồi bấm <b>Create application</b>.</li>
+          <li>Chép <b>App api_id</b> và <b>App api_hash</b> vào 2 ô trên.</li></ol></details>
+    </div>
+
+  </section>
+
+  <section id="tab-logs" hidden>
+    <div class="card"><div class="log" id="logs"></div></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const SESSION = "__SESSION__";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let S = null, POSTS = [], filter = "pending", lastSig = "", tab = "posts";
+const srcSearch = {};
+
+function toast(msg, ms=3000){ const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"), ms); }
+async function api(path, body){
+  const r = await fetch(path, body===undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json","X-TT":SESSION}, body:JSON.stringify(body)});
+  let js = {}; try { js = await r.json(); } catch(e) {}
+  if(!r.ok) throw new Error(js.detail || js.error || ("Lỗi " + r.status));
+  return js;
+}
+async function act(fn, ok){ try { const r = await fn(); if(r && r.msg) toast(r.msg); else if(ok) toast(ok); refresh(true); } catch(e){ toast(e.message, 6000); } }
+function fmtTime(ts){ return new Date(ts*1000).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"}); }
+
+function showTab(t){
+  tab = t;
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x.dataset.tab===t));
+  document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== "tab-" + t);
+  if(t === "logs") loadLogs();
+  refresh(true);
+}
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ---------------- bài viết ----------------
+function postState(p){
+  const real = (p.jobs||[]).filter(j => !j.dry && j.status !== "cancelled");
+  if(p.status === "collecting") return "collecting";
+  if(p.status === "skipped") return "skipped";
+  if(real.some(j => j.status === "running" || j.status === "queued")) return "posting";
+  if(real.some(j => j.status === "failed")) return "failed";
+  if(real.length && real.every(j => j.status === "done")) return "done";
+  return "pending";
+}
+const FILTERS = [["pending","Chờ duyệt"],["posting","Đang đăng"],["done","Đã đăng"],["failed","Lỗi"],["skipped","Bỏ qua"],["all","Tất cả"]];
+const JOB = {queued:["Chờ đăng","wait"],running:["Đang đăng","run"],done:["Đã đăng","ok"],failed:["Lỗi","err"],dry_ok:["Thử xong (chưa đăng)","ok"],cancelled:["Đã huỷ",""]};
+
+function renderFilters(){
+  const n = {}; POSTS.forEach(p => { const s = postState(p); n[s]=(n[s]||0)+1; });
+  $("#filters").innerHTML = FILTERS.map(([k,l]) =>
+    `<button class="chip ${filter===k?"on":""}" data-f="${k}">${l}${k!=="all"&&n[k]?` · ${n[k]}`:""}</button>`).join("");
+  $("#filters").querySelectorAll("button").forEach(b => b.onclick = () => { filter=b.dataset.f; lastSig=""; renderPosts(true); });
+}
+
+function renderPosts(force){
+  renderFilters();
+  if(!force && document.activeElement && document.activeElement.closest && document.activeElement.closest("#posts textarea")) return;
+  const list = POSTS.filter(p => filter==="all" || postState(p)===filter);
+  if(!list.length){
+    const tgOk = S?.bots.length;
+    const hint = !tgOk ? "Chưa có nguồn bài — vào tab <b>Bot → Page</b> thêm bot Telegram." :
+      !S.bots.some(x => x.enabled) ? "Các bot đang tắt — bật công tắc của bot ở tab <b>Tài khoản</b>." : "Chưa có bài nào ở mục này.";
+    $("#posts").innerHTML = `<div class="card empty">${hint}</div>`; return;
+  }
+  $("#posts").innerHTML = list.map(p => {
+    const st = postState(p);
+    const media = p.media.map(m => !m.url ? `<div class="miss">${esc(m.error||"Chưa tải")}${m.error?
+        `<br><button class="b sm" data-redl="${p.id}" style="margin-top:6px">Tải lại</button>`:""}</div>` :
+      m.kind==="video" ? `<video src="${m.url}" muted preload="metadata" controls></video>` : `<img src="${m.url}" loading="lazy">`).join("");
+    const canEdit = st==="pending" || st==="failed";
+    // bài cũ hơn gần nhất cùng nhóm + cùng bot, cũng đang chờ duyệt -> cho gộp vào
+    const prev = st==="pending" ? POSTS.find(q => q.id < p.id && q.chat_id === p.chat_id &&
+      (q.bot_id||0) === (p.bot_id||0) && postState(q) === "pending") : null;
+    const jobs = (p.jobs||[]).filter(j => j.status!=="cancelled" || st!=="skipped").map(j => {
+      const [l,c] = JOB[j.status]||[j.status,""];
+      return `<div class="job"><span class="tag ${c}">${l}</span><b>${esc(j.page_name)}</b>${j.dry?` <span class="tag">thử</span>`:""}
+        ${j.url?`<a href="${esc(j.url)}" target="_blank">Xem bài</a>`:""}
+        ${j.shot?`<a href="/shot/${esc(j.shot.split(/[\\/]/).pop())}" target="_blank">Ảnh chụp</a>`:""}
+        ${j.status==="failed"||j.status==="cancelled"?`<button class="b sm" data-retry="${j.id}" data-err="${esc(j.error||"")}">Thử lại</button>`:""}
+        ${j.status==="queued"?`<button class="b sm" data-cancel="${j.id}">Huỷ</button>`:""}
+        ${j.error?`<div class="err">${esc(j.error)}</div>`:""}</div>`;
+    }).join("");
+    return `<div class="card post">
+      <div class="meta"><b>#${p.id}</b>${p.bot?`<span class="tag">${esc(p.bot)}</span>`:""}<span>${esc(p.chat_title)}</span><span>${fmtTime(p.date)}</span>
+        ${st==="collecting"?`<span class="tag wait">Đang gom tin (chờ tin nối tiếp)…</span>`:""}
+        ${p.msg_ids.length>1?`<span class="tag">gộp từ ${p.msg_ids.length} tin</span>`:""}<div class="grow"></div>
+        ${p.media.length?`<span class="tag">${p.media.length} ảnh/video</span>`:""}</div>
+      ${media?`<div class="media">${media}</div>`:""}
+      ${canEdit ? `<textarea data-text="${p.id}" rows="5">${esc(p.text)}</textarea>`
+                : `<div class="text">${esc(p.rendered)||'<i style="color:var(--mute)">(không có chữ)</i>'}</div>`}
+      ${canEdit && p.rendered!==p.text ? `<div class="hint" style="margin:0">Sẽ đăng:</div><div class="text">${esc(p.rendered)}</div>`:""}
+      ${p.error?`<div class="banner err" style="margin:0">${esc(p.error)}</div>`:""}
+      ${jobs?`<div class="jobs">${jobs}</div>`:""}
+      <div class="row">
+        ${canEdit?`<button class="b p" data-post="${p.id}" ${p.targets.length?"":"disabled title='Bot của bài này chưa gắn Page (tab Tài khoản)'"}
+            title="${esc(p.targets.join(", "))}">Đăng lên ${p.targets.length===1?esc(p.targets[0]):p.targets.length+" Page"}</button>
+          <button class="b" data-dry="${p.id}" ${p.targets.length?"":"disabled"} title="Đi hết các bước trên Facebook nhưng không bấm Đăng">Thử (không đăng)</button>
+          ${prev?`<button class="b" data-merge="${p.id}" data-into="${prev.id}" title="Ảnh/video + chữ của bài này nối vào bài #${prev.id}, thành 1 bài Facebook">Gộp vào bài #${prev.id}</button>`:""}
+          <button class="b d" data-skip="${p.id}">Bỏ qua</button>`:""}
+        ${st==="skipped"?`<button class="b" data-unskip="${p.id}">Đưa lại vào Chờ duyệt</button>`:""}
+      </div></div>`;
+  }).join("");
+  const box = $("#posts");
+  box.querySelectorAll("textarea[data-text]").forEach(t => {
+    t.onblur = () => api(`/api/posts/${t.dataset.text}/text`, {text:t.value}).then(()=>refresh(true)).catch(e=>toast(e.message));
+  });
+  const save = async id => { const t = box.querySelector(`textarea[data-text="${id}"]`); if(t) await api(`/api/posts/${id}/text`, {text:t.value}); };
+  box.querySelectorAll("[data-post]").forEach(b => b.onclick = () => act(async()=>{ await save(b.dataset.post); await api(`/api/posts/${b.dataset.post}/approve`, {}); }, "Đã đưa vào hàng đăng"));
+  box.querySelectorAll("[data-dry]").forEach(b => b.onclick = () => act(async()=>{ await save(b.dataset.dry); await api(`/api/posts/${b.dataset.dry}/approve`, {dry:true}); }, "Đang chạy thử — không bấm Đăng"));
+  box.querySelectorAll("[data-redl]").forEach(b => b.onclick = () =>
+    act(()=>api(`/api/posts/${b.dataset.redl}/redownload`, {})));
+  box.querySelectorAll("[data-merge]").forEach(b => b.onclick = () => act(async()=>{
+    await save(b.dataset.merge); await save(b.dataset.into);
+    return api(`/api/posts/${b.dataset.merge}/merge`, {into: +b.dataset.into}); }));
+  box.querySelectorAll("[data-skip]").forEach(b => b.onclick = () => act(()=>api(`/api/posts/${b.dataset.skip}/skip`, {}), "Đã bỏ qua"));
+  box.querySelectorAll("[data-unskip]").forEach(b => b.onclick = () => act(()=>api(`/api/posts/${b.dataset.unskip}/unskip`, {})));
+  box.querySelectorAll("[data-retry]").forEach(b => b.onclick = () => {
+    // lỗi xảy ra SAU khi đã bấm Đăng (hoặc tool tắt giữa chừng): bài có thể đã lên -> hỏi trước, tránh đăng trùng
+    if(/kiểm tra Page/i.test(b.dataset.err||"") &&
+       !confirm("Bài này có thể ĐÃ lên Page (lỗi xảy ra sau khi bấm Đăng).\nBạn đã kiểm tra Page và chắc chắn bài chưa lên?")) return;
+    act(()=>api(`/api/jobs/${b.dataset.retry}/retry`, {}), "Đã đưa lại vào hàng đăng"); });
+  box.querySelectorAll("[data-cancel]").forEach(b => b.onclick = () => act(()=>api(`/api/jobs/${b.dataset.cancel}/cancel`, {})));
+}
+
+// ---------------- tài khoản ----------------
+const ACC_ST = {new:["Chưa đăng nhập","wait"], logged_in:["Đã đăng nhập","ok"], expired:["Hết phiên — đăng nhập lại","err"]};
+function accCard(a){
+  const [sl, sc] = ACC_ST[a.status] || [a.status, ""];
+  const lg = a.login;
+  const running = lg && lg.state === "running";
+  let step = "";
+  if(lg) step = `<div class="step ${lg.state==="error"?"err":lg.state==="done"?"ok":""}">${lg.state==="running"?"⏳ ":""}${esc(lg.state==="running"?lg.step:lg.msg)}</div>`;
+  let body = "";
+  if(a.kind === "facebook"){
+    const pages = S.pages.filter(p => p.account_id === a.id);
+    const by = p => S.bots.filter(b => b.page_ids.includes(p.id)).map(b => "@" + esc(b.username));
+    body = pages.length ? `<div class="list" style="margin-top:10px">${pages.map(p => { const bs = by(p);
+        return `<div style="display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid var(--line)"><div style="flex:1">${esc(p.name)}
+          <small style="display:block;color:var(--mute)">Page ID ${esc(p.asset_id)}</small></div>${bs.length ? `<span class="tag ok">đăng bởi ${bs.join(", ")}</span>`
+          : `<span class="tag">chưa bot nào đăng</span>`}</div>`; }).join("")}</div>`
+      : `<div class="pages">${a.status==="logged_in" ? "Không thấy Page nào — bấm Quét lại Page" : "Đăng nhập xong sẽ hiện các Page ở đây"}</div>`;
+  } else if(a.status !== "new"){
+    const chosen = new Set(a.sources.map(s => String(s.chat_id)));
+    const q = (srcSearch[a.id] || "").toLowerCase();
+    const chats = [...a.chats];
+    a.sources.forEach(s => { if(!chats.some(c => String(c.id)===String(s.chat_id))) chats.push({id:s.chat_id, title:s.title, type:s.type}); });
+    const shown = chats.filter(c => !q || c.title.toLowerCase().includes(q));
+    const TY = {private:"Chat riêng", group:"Nhóm", "channel/group":"Kênh / siêu nhóm"};
+    const srcInfo = s => s ? (s.error ? ` · <span style="color:var(--red)">${esc(s.error)}</span>` : s.checked_at ? ` · đọc lúc ${fmtTime(s.checked_at)}` : "") : "";
+    body = `<div class="row" style="margin:10px 0 6px"><b>Nguồn bài</b><span class="hint" style="margin:0">— tick nhóm / kênh muốn lấy bài (${chosen.size} đã chọn)</span>
+        <div class="grow"></div><input type="search" placeholder="Tìm nhóm / kênh…" data-search="${a.id}" value="${esc(srcSearch[a.id]||"")}" style="width:220px"></div>
+      <div class="list" data-srcs="${a.id}">${shown.map(c => {
+        const s = a.sources.find(x => String(x.chat_id)===String(c.id));
+        return `<label class="ck"><input type="checkbox" value="${esc(c.id)}" ${chosen.has(String(c.id))?"checked":""}>
+          <div>${esc(c.title)}<small>${TY[c.type]||c.type||""} · ID ${esc(c.id)}${srcInfo(s)}</small></div></label>`;
+      }).join("") || `<div class="empty">Không thấy nhóm / kênh nào — bấm “Đọc lại danh sách”.</div>`}</div>`;
+  }
+  return `<div class="acc"><div class="head"><b>${esc(a.name)}</b><span class="tag ${sc}">${sl}</span>
+      ${a.running?`<span class="tag run">Trình duyệt đang mở</span>`:""}${a.proxy?`<span class="tag" title="${esc(a.proxy)}">proxy</span>`:""}
+      <div class="grow"></div>
+      <button class="b sm ${a.status==="logged_in"?"":"p"}" data-login="${a.id}" ${running?"disabled":""}>${a.status==="logged_in" ? (a.kind==="facebook"?"Quét lại Page":"Đọc lại danh sách") : "Đăng nhập"}</button>
+      <button class="b sm" data-open="${a.id}" ${a.has_profile?"":"disabled"}>Mở trình duyệt</button>
+      ${a.running?`<button class="b sm" data-close="${a.id}">Đóng</button>`:""}
+      <button class="b sm" data-proxy="${a.id}" ${a.has_profile?"":"disabled"}>Proxy</button>
+      <button class="b sm d" data-del="${a.id}">Xoá</button></div>${step}${body}</div>`;
+}
+function renderAccounts(){
+  const box = $("#tab-accounts");
+  if(box.contains(document.activeElement) && document.activeElement.matches("input[type=search]")) return;
+  const sig = JSON.stringify([S.accounts, S.pages, S.bots.map(b => [b.username, b.page_ids]), srcSearch]);
+  if(box._sig === sig) return; box._sig = sig;
+  const nfb = S.accounts.filter(a => a.kind==="facebook");
+  $("#accStats").innerHTML = `<span class="tag">${nfb.length} tài khoản Facebook</span><span class="tag">${S.pages.length} Page</span>` +
+    `<span class="tag ${nfb.some(a => a.status!=="logged_in")?"err":"ok"}">${nfb.filter(a => a.status==="logged_in").length} đang đăng nhập</span>` +
+    `<span class="tag">${S.bots.length} bot Telegram</span>`;
+  const tgs = S.accounts.filter(a => a.kind==="telegram"), fbs = S.accounts.filter(a => a.kind==="facebook");
+  $("#tgAccs").innerHTML = tgs.map(accCard).join("");
+  $("#fbAccs").innerHTML = fbs.map(accCard).join("") || `<div class="empty">Chưa có tài khoản Facebook.</div>`;
+  box.querySelectorAll("[data-login]").forEach(b => b.onclick = () => act(()=>api(`/api/accounts/${b.dataset.login}/login`, {}), "Đang mở trình duyệt…"));
+  box.querySelectorAll("[data-open]").forEach(b => b.onclick = () => act(()=>api(`/api/accounts/${b.dataset.open}/open`, {}), "Đang mở trình duyệt…"));
+  box.querySelectorAll("[data-close]").forEach(b => b.onclick = () => act(()=>api(`/api/accounts/${b.dataset.close}/close`, {})));
+  box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    if(confirm("Xoá tài khoản này khỏi teletofb? Hồ sơ trình duyệt (cookie đăng nhập) của nó cũng bị xoá."))
+      act(()=>api(`/api/accounts/${b.dataset.del}/delete`, {}), "Đã xoá"); });
+  box.querySelectorAll("[data-proxy]").forEach(b => b.onclick = () => {
+    const a = S.accounts.find(x => x.id === +b.dataset.proxy);
+    const v = prompt("Proxy cho tài khoản này (host:port, host:port:user:pass, http://… hoặc socks5://…). Để trống = không dùng proxy.", a.proxy || "");
+    if(v !== null) act(()=>api(`/api/accounts/${a.id}/proxy`, {proxy:v}));
+  });
+  box.querySelectorAll("[data-srcs]").forEach(l => l.querySelectorAll("input").forEach(i => i.onchange = () => {
+    const aid = +l.dataset.srcs, a = S.accounts.find(x => x.id === aid);
+    const ids = new Set(a.sources.map(s => String(s.chat_id)));
+    if(i.checked) ids.add(i.value); else ids.delete(i.value);
+    act(()=>api(`/api/accounts/${aid}/sources`, {chat_ids:[...ids]}), i.checked ? "Đã thêm nguồn" : "Đã bỏ nguồn");
+  }));
+  box.querySelectorAll("[data-search]").forEach(i => i.oninput = () => { srcSearch[i.dataset.search] = i.value;
+    const pos = i.selectionStart; box._sig = ""; i.blur(); renderAccounts();
+    const ni = box.querySelector(`[data-search="${i.dataset.search}"]`); ni.focus(); ni.setSelectionRange(pos, pos); });
+}
+document.querySelectorAll("[data-add]").forEach(b => b.onclick = () => {
+  act(()=>api("/api/accounts", {kind: b.dataset.add}), "Đang mở trình duyệt để đăng nhập…");
+});
+
+// ---------------- cài đặt ----------------
+let optsDrawn = false;
+function renderSettings(){
+  const s = S.settings;
+  if(!optsDrawn){
+    ["auto_post","strip_links","show_browser","skip_old","video_as_reel"].forEach(k => $("#"+k).checked = !!s[k]);
+    $("#interval_min").value = s.interval_min; $("#merge_sec").value = s.merge_sec; $("#template").value = s.template;
+    $("#tg_api_id").value = s.tg_api_id || ""; optsDrawn = true;
+  }
+  {
+    const ok = s.tg_api_id && s.tg_api_hash_hint;
+    const L = S.api_login || {}, run = L.state === "running";
+    $("#apiLogin").disabled = run;
+    $("#apiLogin").textContent = run ? "Đang chờ đăng nhập…" : ok ? "Đăng nhập lại để lấy mã mới" : "Đăng nhập Telegram để lấy tự động";
+    $("#apiStep").hidden = !L.state;
+    $("#apiStep").className = "step " + (L.state === "error" ? "err" : L.state === "done" ? "ok" : "");
+    $("#apiStep").textContent = run ? L.step : (L.msg || "");
+    if(L.state === "done" && !renderSettings._filled){ $("#tg_api_id").value = s.tg_api_id || ""; renderSettings._filled = true; }
+    $("#apiTag").textContent = ok ? "Đã bật" : "Chưa thiết lập";
+    $("#apiTag").className = "tag " + (ok ? "ok" : "wait");
+    $("#tg_api_hash").placeholder = s.tg_api_hash_hint ? `Đã lưu ${s.tg_api_hash_hint} · để trống = giữ nguyên` : "32 ký tự";
+  }
+}
+
+// ---------------- bot (mỗi bot gắn Page riêng) ----------------
+const botInfo = {};
+function botState(b){
+  return !b.enabled ? ["Đang tắt",""] : b.error ? ["Lỗi","err"] : b.status ? [b.status, b.status==="Đang nghe"?"ok":""] : ["", ""];
+}
+const botSw = b => `<label class="sw" title="${b.enabled?"Đang bật — bấm để tắt bot này":"Đang tắt — bấm để bật bot này"}">
+  <input type="checkbox" data-btoggle="${b.id}" ${b.enabled?"checked":""}><span></span></label>`;
+function botTargets(b){
+  const names = S.pages.filter(p => b.page_ids.includes(p.id)).map(p => esc(p.name));
+  return names.length ? `<span class="tag ok">đăng lên ${names.join(", ")}</span>` : `<span class="tag err">chưa gắn Page</span>`;
+}
+// tab Tài khoản: bot như 1 tài khoản (trạng thái, nút quản lý, đang đăng lên Page nào)
+function botAccCard(b){
+  const st = botState(b);
+  return `<div class="acc"><div class="head">${botSw(b)}<b>@${esc(b.username||"?")}</b><span class="hint" style="margin:0">${esc(b.name||"")} · ${esc(b.token_hint)}</span>
+      ${st[0]?`<span class="tag ${st[1]}">${esc(st[0])}</span>`:""}${botTargets(b)}
+      <div class="grow"></div>
+      <button class="b sm" data-bmap="${b.id}">Chọn Page</button>
+      <button class="b sm" data-bcheck="${b.id}">Kiểm tra</button>
+      <button class="b sm" data-bhook="${b.id}">Tắt webhook</button>
+      <button class="b sm d" data-bdel="${b.id}">Xoá</button></div>
+    ${b.error?`<div class="step err">${esc(b.error)}</div>`:""}
+    ${botInfo[b.id]?`<div class="step">${botInfo[b.id]}</div>`:""}
+    <label class="ck" style="padding:8px 0 0"><input type="checkbox" data-bnotify="${b.id}" ${b.notify?"checked":""}>
+      <div>Bot phản hồi trong Telegram<small>Trả lời người gửi khi nhận bài, khi đăng xong (kèm link) và khi đăng lỗi. Chỉ ở chat riêng / nhóm, không gửi vào kênh.</small></div></label>
+    <details data-bhist="${b.id}" ${histOpen.has(b.id)?"open":""} style="margin-top:8px"><summary>Lịch sử lấy bài${botHist[b.id]?` (${botHist[b.id].length} bài gần nhất)`:""}</summary>
+      ${histTable(botHist[b.id])}</details></div>`;
+}
+const botHist = {}, histOpen = new Set();
+const PST = {collecting:["Đang gom tin","wait"], pending:["Chờ duyệt","wait"], queued:["Đã đưa vào hàng đăng","run"], skipped:["Bỏ qua",""]};
+function histTable(h){
+  if(!h) return `<div class="empty">Đang tải…</div>`;
+  if(!h.length) return `<div class="empty">Bot chưa lấy bài nào.</div>`;
+  return `<div class="list" style="margin-top:6px;max-height:360px">${h.map(p => {
+    const jobs = p.jobs.map(j => { const [l,c] = JOB[j.status] || [j.status,""];
+      return `<span class="tag ${c}" title="${esc(j.error||"")}">${esc(j.page_name)}: ${l}</span>${j.url?` <a href="${esc(j.url)}" target="_blank">link</a>`:""}`; }).join(" ");
+    const [sl, sc] = PST[p.status] || [p.status, ""];
+    return `<div style="padding:8px 12px;border-bottom:1px solid var(--line)">
+      <div class="meta"><b>#${p.id}</b><span>${fmtTime(p.date)}</span><span>${esc(p.chat_title)}</span>
+        ${p.media?`<span class="tag">${p.media} ảnh/video</span>`:""}${jobs || `<span class="tag ${sc}">${sl}</span>`}</div>
+      ${p.text?`<div style="font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(p.text)}</div>`:""}
+      ${p.error?`<div style="font-size:12.5px;color:var(--red)">${esc(p.error)}</div>`:""}</div>`; }).join("")}</div>`;
+}
+async function loadHist(force){
+  let changed = false;
+  for(const id of histOpen){
+    const h = (await api(`/api/bots/${id}/history`)).history;
+    if(force || JSON.stringify(h) !== JSON.stringify(botHist[id])){ botHist[id] = h; changed = true; }
+  }
+  if(changed){ $("#botAccs")._sig = ""; renderBotAccs(); }
+}
+const chatsClosed = new Set();
+const CT = {private:"Chat riêng", group:"Nhóm", supergroup:"Nhóm", channel:"Kênh"};
+// bot có nhận được bài ở chat này không -> [nhãn, màu]
+function chatPerm(b, c){
+  const m = c.member, admin = m === "administrator" || m === "creator";
+  if(c.type === "private") return ["Nhận bài gửi cho bot", "ok"];
+  if(m === "left" || m === "kicked") return ["Bot không còn ở đây", "err"];
+  if(c.type === "channel") return admin ? ["Admin — nhận bài", "ok"] : m ? ["Chưa là admin — không nhận bài", "err"] : ["Chưa rõ quyền", ""];
+  if(admin) return ["Admin — đọc mọi tin", "ok"];
+  if(m === "member" || m === "restricted") return b.read_all ? ["Thành viên — đọc mọi tin (đã tắt privacy)", "ok"]
+    : ["Thành viên — chỉ thấy lệnh / tin nhắc bot", "wait"];
+  return ["Chưa rõ quyền", ""];
+}
+// tab Bot → Page: chỉ chọn Page (+ lọc nhóm)
+function botMapCard(b){
+  const sel = new Set(b.page_ids.map(Number)), f = new Set(b.chat_filter.map(String));
+  let pages = "", acc = null;
+  S.pages.forEach(p => {
+    if(p.account_id !== acc){ acc = p.account_id; pages += `<div class="grp">Facebook: ${esc(p.account_name)}</div>`; }
+    const warn = p.account_status !== "logged_in" ? " · <span style='color:var(--red)'>tài khoản chưa đăng nhập / hết phiên</span>" : "";
+    pages += `<label class="ck"><input type="checkbox" data-bpage="${b.id}" value="${p.id}" ${sel.has(p.id)?"checked":""}>
+      <div>${esc(p.name)}<small>Page ID ${esc(p.asset_id)}${warn}</small></div></label>`;
+  });
+  const chats = b.chats.map(c => { const [pl, pc] = chatPerm(b, c);
+    return `<label class="ck"><input type="checkbox" data-bchat="${b.id}" value="${esc(c.chat_id)}" ${f.has(String(c.chat_id))?"checked":""}>
+      <div style="flex:1">${esc(c.title)}<small>${CT[c.type]||c.type||"?"} · ID ${esc(c.chat_id)} · ${c.count} tin${c.checked_at?` · kiểm tra lúc ${fmtTime(c.checked_at)}`:""}</small></div>
+      <span class="tag ${pc}" style="align-self:center">${pl}</span></label>`; }).join("");
+  const nIn = b.chats.filter(c => !["left","kicked"].includes(c.member)).length;
+  return `<div class="acc" data-bcard="${b.id}"><div class="head">${botSw(b)}<b>@${esc(b.username||"?")}</b>${botTargets(b)}</div>
+    <div class="list" style="margin-top:10px">${pages || `<div class="empty">Chưa có Fanpage — tab Tài khoản › Thêm tài khoản Facebook.</div>`}</div>
+    <details style="margin-top:10px" ${chatsClosed.has(b.id)?"":"open"}><summary>Nhóm / kênh của bot (${nIn}) — lấy tin từ: ${f.size ? f.size + " nhóm đã tick" : "tất cả"}</summary>
+      <div class="row" style="margin:8px 0 6px"><span class="hint" style="margin:0;flex:1">Tick để <b>chỉ</b> lấy tin từ các nhóm đó (không tick = tất cả).
+        Nhóm tự hiện khi bạn thêm bot vào / cấp quyền admin, hoặc khi nhóm có tin mới.
+        ${b.read_all?"Bot đã tắt privacy: đọc mọi tin trong nhóm.":"Bot đang bật privacy: trong nhóm chỉ đọc được mọi tin khi là admin."}</span>
+        <button class="b sm" data-bperm="${b.id}">Kiểm tra quyền</button></div>
+      <div class="list">${chats || `<div class="empty">Chưa biết nhóm / kênh nào. Thêm bot vào nhóm và cấp quyền quản trị viên (với nhóm bot đã ở từ trước: gỡ quyền admin rồi cấp lại, hoặc gửi 1 tin mới trong nhóm).</div>`}</div>
+    </details></div>`;
+}
+function bindBots(box){
+  const vals = (attr, id) => [...box.querySelectorAll(`[${attr}="${id}"]:checked`)].map(x => x.value);
+  box.querySelectorAll("[data-bpage]").forEach(i => i.onchange = () =>
+    act(()=>api(`/api/bots/${i.dataset.bpage}/update`, {page_ids: vals("data-bpage", i.dataset.bpage).map(Number)}), "Đã lưu Page cho bot"));
+  box.querySelectorAll("[data-bchat]").forEach(i => i.onchange = () =>
+    act(()=>api(`/api/bots/${i.dataset.bchat}/update`, {chat_filter: vals("data-bchat", i.dataset.bchat)}), "Đã lưu"));
+  box.querySelectorAll("[data-bperm]").forEach(x => x.onclick = () =>
+    act(()=>api(`/api/bots/${x.dataset.bperm}/check_chats`, {})));
+  box.querySelectorAll("[data-bnotify]").forEach(i => i.onchange = () =>
+    act(()=>api(`/api/bots/${i.dataset.bnotify}/update`, {notify: i.checked}), i.checked ? "Bot sẽ phản hồi trong Telegram" : "Đã tắt phản hồi"));
+  box.querySelectorAll("[data-bhist]").forEach(d => d.ontoggle = () => {
+    const id = +d.dataset.bhist;
+    if(d.open && !histOpen.has(id)){ histOpen.add(id); loadHist(true); }
+    else if(!d.open) histOpen.delete(id); });
+  box.querySelectorAll("[data-bmap]").forEach(x => x.onclick = () => { showTab("bots");
+    setTimeout(() => document.querySelector(`[data-bcard="${x.dataset.bmap}"]`)?.scrollIntoView({block:"start"}), 50); });
+  box.querySelectorAll("[data-btoggle]").forEach(x => x.onchange = () => {
+    const b = S.bots.find(y => y.id === +x.dataset.btoggle);
+    act(()=>api(`/api/bots/${b.id}/update`, {enabled: x.checked}), x.checked ? `Đã bật @${b.username}` : `Đã tắt @${b.username}`); });
+  box.querySelectorAll("[data-bdel]").forEach(x => x.onclick = () => {
+    if(confirm("Xoá bot này khỏi teletofb? Bài đã nhận vẫn giữ lại.")) act(()=>api(`/api/bots/${x.dataset.bdel}/delete`, {}), "Đã xoá bot"); });
+  box.querySelectorAll("[data-bhook]").forEach(x => x.onclick = () => {
+    if(confirm("Tắt webhook của bot? Nếu bot đang chạy ở server khác bằng webhook, server đó sẽ không nhận tin nữa."))
+      act(()=>api(`/api/bots/${x.dataset.bhook}/webhook`, {})); });
+  box.querySelectorAll("[data-bcheck]").forEach(x => x.onclick = () => act(async()=>{
+    const r = await api(`/api/bots/${x.dataset.bcheck}/check`, {});
+    botInfo[x.dataset.bcheck] = `Bot @${esc(r.username)} hoạt động · đọc mọi tin trong nhóm: <b>${r.can_read_all_group_messages?"có":"không — chỉ khi bot là quản trị viên"}</b>` +
+      (r.webhook?` · <span style="color:var(--red)">đang dùng webhook — bấm Tắt webhook</span>`:""); }));
+}
+function renderBots(){           // tab Bot → Page
+  const box = $("#botList");
+  const sig = JSON.stringify([S.bots, S.pages]);
+  if(box._sig === sig) return; box._sig = sig;
+  box.innerHTML = S.bots.map(botMapCard).join("") || `<div class="empty">Chưa có bot nào — tab Tài khoản › dán token rồi bấm Thêm bot.</div>`;
+  box.querySelectorAll("[data-bcard] details").forEach(d => d.ontoggle = () => {
+    const id = +d.closest("[data-bcard]").dataset.bcard; d.open ? chatsClosed.delete(id) : chatsClosed.add(id); });
+  bindBots(box);
+}
+function renderBotAccs(){        // tab Tài khoản
+  const box = $("#botAccs");
+  const sig = JSON.stringify([S.bots, S.pages, botInfo]);
+  if(box._sig === sig) return; box._sig = sig;
+  box.innerHTML = S.bots.map(botAccCard).join("") || `<div class="empty">Chưa có bot nào — dán token rồi bấm Thêm bot.</div>`;
+  bindBots(box);
+}
+$("#addBot").onclick = () => act(async()=>{ const t=$("#token").value.trim(); if(!t) throw new Error("Dán token bot trước");
+  const r = await api("/api/bots", {token:t}); $("#token").value=""; return r; });
+// mỗi ô cài đặt tự lưu ngay khi đổi (trước: phải bấm "Lưu cài đặt" -> tick xong tưởng đã bật mà chưa lưu)
+const OPT_MSG = {auto_post: v => v ? "Đã bật tự động đăng bài mới" : "Đã tắt tự động đăng — bài mới chờ duyệt",
+  strip_links: () => "Đã lưu", show_browser: () => "Đã lưu", skip_old: () => "Đã lưu",
+  video_as_reel: v => v ? "Bài có video sẽ đăng thành Reel" : "Bài có video sẽ đăng như bài viết thường"};
+Object.keys(OPT_MSG).forEach(k => $("#"+k).onchange = e =>
+  act(()=>api("/api/settings", {[k]: e.target.checked}), OPT_MSG[k](e.target.checked)));
+["interval_min","merge_sec"].forEach(k => $("#"+k).onchange = e =>
+  act(()=>api("/api/settings", {[k]: +e.target.value||0}), "Đã lưu"));
+$("#apiLogin").onclick = () => { renderSettings._filled = false; act(()=>api("/api/tgapi/login", {})); };
+$("#saveApi").onclick =() => act(async () => {
+  const body = {tg_api_id: $("#tg_api_id").value.trim()};
+  if($("#tg_api_hash").value.trim()) body.tg_api_hash = $("#tg_api_hash").value.trim();
+  const r = await api("/api/settings", body); $("#tg_api_hash").value = ""; return r;
+}, "Đã lưu API ID / Hash");
+$("#template").onchange = e => act(()=>api("/api/settings", {template: e.target.value}), "Đã lưu mẫu nội dung");
+$("#saveOpts").onclick = () => act(()=>api("/api/settings", {
+  auto_post:$("#auto_post").checked, strip_links:$("#strip_links").checked, show_browser:$("#show_browser").checked,
+  skip_old:$("#skip_old").checked, interval_min:+$("#interval_min").value||0, merge_sec:+$("#merge_sec").value||0,
+  template:$("#template").value}), "Đã lưu cài đặt");
+
+async function loadLogs(){
+  const r = await api("/api/logs");
+  $("#logs").innerHTML = r.logs.map(l => `<div class="${l.level}">${fmtTime(l.ts)}  ${esc(l.msg)}</div>`).join("") || "Chưa có gì.";
+}
+
+// ---------------- làm mới ----------------
+async function refresh(force){
+  try {
+    S = await api("/api/state");
+    const w = S.worker, s = S.settings, e = S.engine;
+    const err = S.bots.some(x => x.error);
+    const live = S.bots.filter(x => x.enabled);
+    $("#dot").className = "dot " + (err ? "err" : live.length ? "ok" : "");
+    let status = live.length ? "Đang nghe " + live.map(x => "@" + x.username).join(", ")
+      : S.bots.length ? "Tất cả bot đang tắt" : "Chưa có bot nào";
+    $("#pollText").textContent = status;
+    let pt = w.post || (w.next_at ? "Lượt đăng tiếp lúc " + fmtTime(w.next_at) : "");
+    $("#postingText").textContent = pt;
+    const b = [];
+    if(e.state === "installing" || (!e.installed && e.state !== "error")) b.push(`<div class="banner info">Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…</div>`);
+    if(e.state === "error") b.push(`<div class="banner err">Không tải được nhân trình duyệt: ${esc(e.error)}</div>`);
+    if(w.web_error) b.push(`<div class="banner err">Telegram: ${esc(w.web_error)}</div>`);
+    S.bots.filter(x => x.error).forEach(x => b.push(`<div class="banner err">Bot @${esc(x.username)}: ${esc(x.error)}</div>`));
+    if(!S.bots.length || !S.accounts.some(a => a.kind==="facebook")) b.push(`<div class="banner info">Bắt đầu: tab <b>Tài khoản</b> › thêm tài khoản Facebook (lấy Page), rồi tab <b>Bot → Page</b> › thêm bot và chọn Page.</div>`);
+    else if(S.bots.some(x => x.enabled && !x.page_ids.length)) b.push(`<div class="banner info">Có bot chưa gắn Fanpage — tab <b>Bot → Page</b> › tick Page cho bot.</div>`);
+    if(w.post_error) b.push(`<div class="banner err">Lần đăng gần nhất lỗi — ${esc(w.post_error)}</div>`);
+    $("#banners").innerHTML = b.join("");
+    if(tab === "accounts"){ renderAccounts(); renderBotAccs(); if(histOpen.size) loadHist(); }
+    if(tab === "bots") renderBots();
+    if(tab === "settings") renderSettings();
+    if(tab === "posts"){
+      POSTS = (await api("/api/posts?limit=150")).posts;
+      const sig = JSON.stringify([POSTS, filter]);
+      if(force || sig !== lastSig){ lastSig = sig; renderPosts(force); }
+    }
+    if(tab === "logs") loadLogs();
+  } catch(err) { $("#pollText").textContent = "Mất kết nối với teletofb"; $("#dot").className = "dot err"; }
+}
+refresh(true); setInterval(refresh, 2500);
+</script>
+</body>
+</html>
