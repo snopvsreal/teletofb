@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import threading
 import time
 from pathlib import Path
 
@@ -317,10 +316,35 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         st.log(f"Đã gộp bài #{pid} vào bài #{into}")
         return {"ok": True, "msg": f"Đã gộp vào bài #{into}"}
 
+    # ---------------- lấy API ID / Hash (my.telegram.org) ----------------
     @app.post("/api/tgapi/login")
     def tgapi_login():
         wk.start_api_login()
+        return {"ok": True}
+
+    @app.post("/api/tgapi/send_code")
+    async def tgapi_send_code(request: Request):
+        try:
+            ph = wk.api_send_code(str((await body(request)).get("phone") or ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True, "msg": f"Telegram đã gửi mã tới app Telegram của {ph}"}
+
+    @app.post("/api/tgapi/verify")
+    async def tgapi_verify(request: Request):
+        wk.api_verify(str((await body(request)).get("code") or ""))
+        return {"ok": True}
+
+    @app.post("/api/tgapi/browser")
+    def tgapi_browser():
+        wk.start_api_browser()
         return {"ok": True, "msg": "Đang mở cửa sổ my.telegram.org — đăng nhập ở đó"}
+
+    @app.post("/api/tgapi/cancel")
+    def tgapi_cancel():
+        if worker.api_login_state.get("state") != "running":
+            worker.api_login_state.clear()
+        return {"ok": True}
 
     @app.post("/api/posts/{pid}/redownload")
     def redownload(pid: int):
@@ -328,12 +352,7 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         p = _post_or_404(pid)
         if not any(m.get("error") for m in p["media"]):
             return {"ok": True, "msg": "Bài không có file lỗi"}
-
-        def run():
-            errs = wk._download(st.post(pid))
-            st.log(f"Bài #{pid}: tải lại " + ("xong" if not errs else "vẫn lỗi — " + "; ".join(errs)[:300]),
-                   "error" if errs else "info")
-        threading.Thread(target=run, daemon=True).start()
+        wk.redownload(pid)
         return {"ok": True, "msg": "Đang tải lại — file lớn có thể mất vài phút"}
 
     @app.post("/api/posts/{pid}/skip")

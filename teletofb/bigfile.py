@@ -23,7 +23,7 @@ class BigFileError(RuntimeError):
 def download(token: str, api_id: int | str, api_hash: str, file_id: str, dest: Path,
              timeout_s: float = 1800) -> Path:
     if not api_id or not api_hash:
-        raise BigFileError("File > 20 MB — nhập API ID + API Hash ở tab Cài đặt để tải được file lớn")
+        raise BigFileError("File > 20 MB — cần API ID + API Hash: tab Kết nối › Tải video lớn › Lấy tự động")
     try:
         api_id = int(api_id)
     except (TypeError, ValueError):

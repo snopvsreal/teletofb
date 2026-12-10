@@ -48,7 +48,8 @@ class Worker:
 
     def start(self):
         browsers.install_engine_background()
-        for target, name in ((self._bots_loop, "bots"), (self._post_loop, "fb-post")):
+        for target, name in ((self._bots_loop, "bots"), (self._post_loop, "fb-post"),
+                             (self._resume_late_links, "late-links")):
             threading.Thread(target=target, daemon=True, name=name).start()
 
     # ---------------- đăng nhập ----------------
@@ -88,32 +89,109 @@ class Worker:
                 self.st.log(f"Đăng nhập {acc['name']} lỗi: {e}", "error")
         threading.Thread(target=run, daemon=True, name=f"login-{aid}").start()
 
+    # ---------------- API ID / Hash (file > 20 MB) ----------------
+    def _save_api(self, res: dict, how: str) -> None:
+        self.st.set(tg_api_id=res["api_id"], tg_api_hash=res["api_hash"])
+        if self.st.get("tg_api_id") != res["api_id"]:
+            raise RuntimeError("Lấy được mã nhưng không lưu được vào cài đặt")
+        api_login_state.clear()
+        api_login_state.update(state="done", step="", msg=f"Đã lấy API ID {res['api_id']} — video lớn sẽ tự tải")
+        self.st.log(f"Đã lấy API ID {res['api_id']} ({how})")
+        threading.Thread(target=self._after_api_saved, daemon=True, name="tgapi-after").start()
+
+    def _api_run(self, fn, how: str) -> None:
+        """Chạy 1 bước lấy mã ở luồng nền, cập nhật api_login_state cho giao diện."""
+        def run():
+            try:
+                res = fn()
+                if res:
+                    self._save_api(res, how)
+            except Exception as e:      # noqa: BLE001
+                msg = str(e)[:400] or type(e).__name__
+                keep = {k: api_login_state.get(k) for k in ("phone",) if api_login_state.get(k)}
+                api_login_state.clear()
+                api_login_state.update(state="error", step="", msg=msg, **keep)
+                self.st.log(f"Lấy API ID lỗi: {msg}", "error")
+        threading.Thread(target=run, daemon=True, name="tgapi-login").start()
+
+    def _api_step(self, s: str) -> None:
+        api_login_state["step"] = s
+
     def start_api_login(self) -> None:
-        """Nút 'Đăng nhập để lấy tự động': mở my.telegram.org, chờ người dùng đăng nhập, lưu API ID + Hash."""
+        """Nút 'Lấy tự động': phiên my.telegram.org cũ còn sống -> lấy luôn; không thì hỏi số điện thoại."""
         if api_login_state.get("state") == "running":
             return
         api_login_state.clear()
-        api_login_state.update(state="running", step="Chuẩn bị trình duyệt", msg="")
+        api_login_state.update(state="running", step="Đang kiểm tra phiên my.telegram.org đã lưu", msg="")
 
-        def step(s):
-            api_login_state["step"] = s
+        def go():
+            got = tgapi.saved_creds(DATA / "tgapi")
+            if not got:
+                api_login_state.clear()
+                api_login_state.update(state="need_phone", step="", msg="")
+            return got
+        self._api_run(go, "phiên đã lưu")
 
-        def run():
+    def api_send_code(self, phone: str) -> str:
+        """Gửi mã đăng nhập my.telegram.org về app Telegram. Nhanh (1 lệnh HTTP) nên chạy luôn, báo lỗi ngay."""
+        try:
+            ph = tgapi.send_code(DATA / "tgapi", phone)
+        except tgapi.ApiLoginError as e:
+            raise ValueError(str(e)) from e
+        self.st.set(tg_phone=ph)
+        api_login_state.clear()
+        api_login_state.update(state="need_code", step="", msg="", phone=ph)
+        return ph
+
+    def api_verify(self, code: str) -> None:
+        if api_login_state.get("state") == "running":
+            return
+        phone = api_login_state.get("phone")
+        api_login_state.clear()
+        api_login_state.update(state="running", step="Đang đăng nhập my.telegram.org", msg="", phone=phone)
+        self._api_run(lambda: tgapi.verify(DATA / "tgapi", code, self._api_step), "đăng nhập bằng mã")
+
+    def start_api_browser(self) -> None:
+        """Dự phòng: mở cửa sổ my.telegram.org, người dùng tự đăng nhập / tạo app, tool đọc mã."""
+        if api_login_state.get("state") == "running":
+            return
+        api_login_state.clear()
+        api_login_state.update(state="running", step="Chuẩn bị trình duyệt", msg="", browser=True)
+
+        def go():
             d = DATA / "tgapi"
-            try:
-                if not browsers.engine_installed():
-                    step("Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…")
-                browsers.ensure_profile(d, "teletofb · my.telegram.org", vietnamese=False)
-                res = tgapi.fetch(d, step)
-                self.st.set(tg_api_id=res["api_id"], tg_api_hash=res["api_hash"])
-                if self.st.get("tg_api_id") != res["api_id"]:
-                    raise RuntimeError("Lấy được mã nhưng không lưu được vào cài đặt")
-                api_login_state.update(state="done", step="", msg=f"Đã lấy API ID {res['api_id']} — file lớn sẽ tự tải")
-                self.st.log(f"Đã lấy API ID {res['api_id']} từ my.telegram.org")
-            except Exception as e:      # noqa: BLE001
-                api_login_state.update(state="error", step="", msg=str(e)[:400])
-                self.st.log(f"Lấy API ID lỗi: {e}", "error")
-        threading.Thread(target=run, daemon=True, name="tgapi-login").start()
+            if not browsers.engine_installed():
+                self._api_step("Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…")
+            browsers.ensure_profile(d, "teletofb · my.telegram.org", vietnamese=False)
+            return tgapi.fetch(d, self._api_step)
+        self._api_run(go, "trình duyệt")
+
+    def _after_api_saved(self) -> None:
+        """Vừa có API ID/Hash: tự tải lại các bài đang kẹt vì file > 20 MB (khỏi phải bấm Tải lại từng bài)."""
+        for p in self.st.posts(limit=300):
+            if any(m.get("error") and "20 MB" in m["error"] for m in p["media"]):
+                self.redownload(p["id"], wait=True)
+
+    def redownload(self, pid: int, wait: bool = False) -> None:
+        """Tải lại ảnh/video lỗi của bài; tải xong mà đang bật Tự động đăng thì đưa luôn vào hàng đăng."""
+        def run():
+            p = self.st.post(pid)
+            if not p:
+                return
+            errs = self._download(p)
+            self.st.log(f"Bài #{pid}: tải lại " + ("xong" if not errs else "vẫn lỗi — " + "; ".join(errs)[:300]),
+                        "error" if errs else "info")
+            p = self.st.post(pid) or p
+            if not errs:
+                self.st.update_post(pid, error=None)
+                if self.st.get("auto_post") and p["status"] == "pending":
+                    with contextlib.suppress(ValueError):
+                        if self.approve(pid):
+                            self.notify(p, f"📥 Bài #{pid}: đã tải xong ảnh/video, đang chờ đăng.")
+        if wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True, name=f"redl-{pid}").start()
 
     def open_browser(self, aid: int) -> None:
         acc = self.st.account(aid)
@@ -245,7 +323,10 @@ class Worker:
         if allow and m["chat_id"] not in allow:
             return
         pid = self.st.add_message(m, bot_id=bid)
-        self.st.log(f"Bot @{(b or {}).get('username') or bid}: nhận bài #{pid} từ {m['chat_title']}")
+        n = len((self.st.post(pid) or {}).get("msg_ids") or [])
+        who = f"Bot @{(b or {}).get('username') or bid}"
+        self.st.log(f"{who}: nhận bài #{pid} từ {m['chat_title']}" if n <= 1 else
+                    f"{who}: gộp thêm tin vào bài #{pid} ({n} tin)")
 
     def notify(self, post: dict, text: str) -> None:
         """Bot trả lời trong Telegram (đúng chat đã gửi bài, trả lời tin gốc). Không gửi vào kênh; bot tắt phản hồi thì thôi.
@@ -354,7 +435,7 @@ class Worker:
         ids = {int(x) for x in (self.default_pages(pid) if page_ids is None else page_ids)}
         pages = [p for p in self.st.pages() if p["id"] in ids]
         if not pages:
-            raise ValueError("Bot của bài này chưa gắn Fanpage nào (tab Tài khoản › bot › tick Page)")
+            raise ValueError("Bot của bài này chưa gắn Fanpage nào (tab Kết nối › thẻ bot › tick Page)")
         n = self.st.add_jobs(pid, pages, dry=dry, again=again)
         if n:
             self.st.log(f"Bài #{pid}: {'thử (không đăng)' if dry else 'chờ đăng lại' if again else 'chờ đăng'} lên " +
@@ -456,6 +537,18 @@ class Worker:
         """1 việc trình duyệt / tài khoản Facebook tại 1 thời điểm (đăng bài vs tìm lại link)."""
         with self._locks_guard:
             return self._acc_locks.setdefault(int(aid), threading.Lock())
+
+    def _resume_late_links(self):
+        """Tool tắt khi đang chờ link bài video -> mở lại thì tìm tiếp (bài đăng trong 6 giờ qua, chưa có link)."""
+        if self.stop.wait(30):
+            return
+        for j in self.st.q("SELECT * FROM jobs WHERE status='done' AND dry=0 AND (url IS NULL OR url='') "
+                           "AND updated_at > ?", (time.time() - 6 * 3600,)):
+            post, page = self.st.post(j["post_id"]), self.st.page(j["page_id"])
+            if post and page:
+                text = render(post["text"], post["chat_title"], self.st.settings())
+                threading.Thread(target=self._late_link, daemon=True, name=f"link-{j['id']}",
+                                 args=(j["id"], post, page, text, int(j["updated_at"]) - 900)).start()
 
     def _late_link(self, jid: int, post: dict, page: dict, text: str, since: int):
         """Bài chưa có link ngay (video đang xử lý): tìm lại sau 1, 2, 4, 8 phút; thấy thì lưu + báo Telegram."""

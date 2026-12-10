@@ -233,6 +233,50 @@ def test_render():
     assert worker.render("a@b.com", "", {"template": "{text}", "strip_links": True}) == "a@b.com"
 
 
+def test_tgapi_phone_and_parse():
+    from teletofb import tgapi
+    assert tgapi.normalize_phone("0912 345 678") == "+84912345678"
+    assert tgapi.normalize_phone("84912345678") == "+84912345678"
+    assert tgapi.normalize_phone("+1 (650) 555-1234") == "+16505551234"
+    for bad in ("", "12ab", "0912"):
+        try:
+            tgapi.normalize_phone(bad)
+            raise AssertionError(bad)
+        except tgapi.ApiLoginError:
+            pass
+    # giao diện my.telegram.org mới: id ở <span>, hash ở data-value của ô bị che
+    new = ('<div class="k">App api_id</div>\n<div class="v"><span class="vv">1234567</span>'
+           '<button data-copy="1234567"></button></div><div class="k">App api_hash</div>'
+           '<div class="v masked" id="api_hash_value" data-value="' + "ab" * 16 + '"><span>••••</span></div>')
+    assert tgapi.parse_creds(new) == {"api_id": "1234567", "api_hash": "ab" * 16}
+    old = "<label>App api_id:</label><span><strong>7654321</strong></span> App api_hash: <span>" + "cd" * 16 + "</span>"
+    assert tgapi.parse_creds(old) == {"api_id": "7654321", "api_hash": "cd" * 16}
+    assert tgapi.parse_creds("<form id=\"my_send_form\"></form>") is None
+    form = ('<form class="card" id="app_create_form"><input type="hidden" name="hash" value="h&amp;1"/>'
+            '<input name="app_title" value=""><input type="radio" name="app_platform" value="android">'
+            '<input type="radio" name="app_platform" value="desktop" checked><textarea name="app_desc"></textarea></form>')
+    assert tgapi._form_fields(form, "app_create_form") == {"hash": "h&1", "app_title": "", "app_platform": "desktop",
+                                                           "app_desc": ""}
+
+
+def test_redownload_auto_queue():
+    """Video kẹt vì > 20 MB: tải lại được -> đang bật Tự động đăng thì tự vào hàng đăng."""
+    with tempfile.TemporaryDirectory() as td:
+        st = Store(Path(td) / "t.db")
+        st.set(auto_post=True)
+        aid = st.add_account("facebook", "FB")
+        st.set_pages(aid, [{"asset_id": "1", "name": "P1", "profile_id": ""}])
+        bid = st.add_bot("1:x", "b", "b", page_ids=[st.pages()[0]["id"]])
+        pid = st.add_message(tg.parse(upd(1, 30, GROUP, video={"file_id": "v", "file_size": 5})), bot_id=bid)
+        st.finish_collecting(pid)
+        wk = worker.Worker(st)
+        wk._download = lambda p: []         # giả lập tải xong
+        wk.notify = lambda p, t: None
+        wk.redownload(pid, wait=True)
+        assert st.post(pid)["status"] == "queued" and st.next_job()["post_id"] == pid
+        st.c.close()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

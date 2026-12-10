@@ -53,7 +53,7 @@ class Bot:
                 desc = "Bot token sai hoặc đã bị thu hồi"
             elif code == 409:
                 desc = ("Bot đang bị chương trình khác lấy tin (webhook hoặc 1 bản khác đang chạy getUpdates). "
-                        "Nếu bot đang dùng webhook: bấm 'Tắt webhook' trong Cài đặt. " + desc)
+                        "Nếu bot đang dùng webhook: bấm 'Tắt webhook' ở thẻ bot (tab Kết nối). " + desc)
             raise TGError(desc, code)
         return js["result"]
 

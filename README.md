@@ -17,12 +17,14 @@ dấu vân tay cố định + cookie + proxy tuỳ chọn). Tool chạy độc l
 
 ## Dùng
 
-1. **Tài khoản › Facebook**: bấm thêm tài khoản → tự đăng nhập Facebook trong cửa sổ ShardX (tool không đọc mật
+Lần đầu mở, tab **Bài viết** hiện danh sách **Bắt đầu** (4 bước, bấm *Làm bước này* là tới đúng chỗ):
+
+1. **Kết nối › Facebook**: bấm thêm tài khoản → tự đăng nhập Facebook trong cửa sổ ShardX (tool không đọc mật
    khẩu) → tool tự tìm các Fanpage bạn quản lý rồi đóng cửa sổ.
-2. **Tài khoản › Bot Telegram**: dán token bot (từ @BotFather) → Thêm bot. Mỗi bot có công tắc bật / tắt riêng.
-3. **Bot → Page**: tick Page cho từng bot — bài bot nào nhận thì đăng lên Page của bot đó. Có thể lọc chỉ lấy tin từ
-   một số nhóm / kênh; cột quyền cho biết bot có đọc được mọi tin không (admin / đã tắt privacy).
-4. Gửi / chuyển tiếp bài cho bot, hoặc đăng trong nhóm / kênh có bot. Bài vào **Chờ duyệt** → sửa chữ →
+2. **Kết nối › Bot Telegram**: dán token bot (từ @BotFather) → Thêm bot (Enter cũng được).
+3. Ngay trong thẻ bot: tick **Page** bài của bot sẽ đăng lên; mục *Nhóm / kênh nguồn* cho lọc nhóm và cho biết bot
+   có đọc được mọi tin không (admin / đã tắt privacy).
+4. Thêm bot làm quản trị viên nhóm / kênh nguồn (hoặc nhắn thẳng cho bot). Bài vào **Chờ duyệt** → sửa chữ →
    **Thử (không đăng)** → **Đăng**. Hoặc bật *Tự động đăng bài mới* trong Cài đặt.
 
 Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm link), ❌ lỗi.
@@ -32,8 +34,11 @@ Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm 
 - **Gộp tin liên tiếp**: các tin của cùng người gửi trong N giây (mặc định 60) thành 1 bài — ảnh 1 tin, chữ 1 tin
   vẫn ra 1 bài Facebook. Album luôn gộp.
 - **Bài có video: đăng thành Reel**: bài có 1 video (+ tối đa 1 ảnh) đăng thành Reel, ảnh làm ảnh bìa.
-- **Tải video > 20 MB**: Bot API chỉ cho tải ≤ 20 MB. Bấm *Đăng nhập Telegram để lấy tự động* (hoặc nhập tay
-  API ID / API Hash từ my.telegram.org) → tool tải file tới 2 GB qua MTProto, vẫn bằng token bot.
+- **Tải video > 20 MB** (tab Kết nối): Bot API chỉ cho tải ≤ 20 MB. Bấm *Lấy tự động* → nhập số điện thoại
+  Telegram → nhập mã Telegram gửi về app → tool tự đăng nhập my.telegram.org, tạo app nếu chưa có, lưu API ID / Hash
+  (không mở trình duyệt). Phiên được nhớ: lần sau *Lấy lại mã* không cần nhập mã. Có mã xong, các bài đang kẹt vì
+  video lớn tự tải lại (và tự vào hàng đăng nếu bật Tự động đăng). Dự phòng: mở my.telegram.org trong trình duyệt,
+  hoặc nhập tay.
 
 ## Cách hoạt động
 
@@ -56,7 +61,7 @@ Fanpage ◄── Business Suite › Tạo bài viết / Tạo thước phim ◄
 | `teletofb/fb.py` | Facebook: đăng nhập, quét Page, đăng bài / Reel qua Business Suite, tìm link bài |
 | `teletofb/tg.py` | Bot API: nhận tin, tải file, trả lời |
 | `teletofb/bigfile.py` | Tải file > 20 MB qua MTProto (pyrofork) bằng token bot |
-| `teletofb/tgapi.py` | Lấy API ID / Hash từ my.telegram.org |
+| `teletofb/tgapi.py` | Lấy API ID / Hash từ my.telegram.org (HTTP: số điện thoại + mã; dự phòng: trình duyệt) |
 | `teletofb/worker.py` | Các luồng chạy nền (bot, đăng bài, thông báo) |
 | `teletofb/store.py` | SQLite |
 | `teletofb/web.py`, `static/index.html` | Giao diện |

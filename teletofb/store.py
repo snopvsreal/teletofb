@@ -97,6 +97,7 @@ DEFAULTS = {
     "video_as_reel": True,       # bài 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
     "tg_api_id": "",            # API ID + Hash (my.telegram.org) để tải file > 20 MB qua MTProto
     "tg_api_hash": "",
+    "tg_phone": "",             # số điện thoại đã dùng lấy API ID (điền sẵn lần sau)
     "merge_sec": 60,            # gộp tin liên tiếp của cùng người gửi trong … giây thành 1 bài (0 = không gộp)
 }
 
