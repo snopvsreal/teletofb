@@ -3,6 +3,7 @@ Mở cửa sổ app riêng (pywebview); --browser = mở trong trình duyệt m�
 from __future__ import annotations
 
 import argparse
+import contextlib
 import socket
 import sys
 import threading
@@ -33,6 +34,7 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8766)
     ap.add_argument("--browser", action="store_true", help="mở trong trình duyệt thay vì cửa sổ riêng")
     ap.add_argument("--headless", action="store_true", help="chỉ chạy nền, không mở giao diện")
+    ap.add_argument("--tray", action="store_true", help="khởi động ẩn ở khay hệ thống (tự chạy khi bật máy)")
     ap.add_argument("--install-engine", action="store_true", help="chỉ tải nhân trình duyệt ShardX rồi thoát (bộ cài dùng)")
     a = ap.parse_args()
     if a.install_engine:
@@ -50,7 +52,15 @@ def main() -> None:
         return
     url = f"http://127.0.0.1:{a.port}/"
     if _busy(a.port):
+        if a.tray:
+            return              # tự chạy khi bật máy nhưng app đã mở rồi
         print("teletofb đang chạy rồi — mở giao diện", url)
+        try:                    # app đang ẩn ở khay -> bảo nó hiện cửa sổ
+            import httpx
+            if httpx.get(url + "api/show", timeout=3).json().get("shown"):
+                return
+        except Exception:       # noqa: BLE001
+            pass
         webbrowser.open(url)
         return
 
@@ -73,21 +83,76 @@ def main() -> None:
     if a.headless:
         t.join()
         return
+    from . import desktop
+    quitting = threading.Event()
+
+    def shutdown():
+        quitting.set()
+        wk.stop.set()
+        server.should_exit = True
+
     if not a.browser:
         try:
             import webview
-            webview.create_window("teletofb — Telegram → Facebook", url, width=1240, height=860, min_size=(900, 600))
-            webview.start()
-            wk.stop.set()
-            server.should_exit = True
+            if sys.platform == "win32":     # taskbar nhóm theo app teletofb, không theo python
+                with contextlib.suppress(Exception):
+                    import ctypes
+                    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("teletofb.app")
+            # cửa sổ không thanh tiêu đề Windows (như dytool): thanh trên của trang là thanh tiêu đề, 3 nút tự vẽ
+            api = desktop.WindowApi()
+            bg = "#111513" if desktop.windows_dark() else "#f2f3f1"
+            w, h = desktop.window_size()
+            win = webview.create_window("teletofb", html=f'<body style="margin:0;background:{bg}"></body>',
+                                        width=w, height=h, min_size=(1100, 680), background_color=bg,
+                                        frameless=True, easy_drag=False, js_api=api, hidden=a.tray)
+            api._window = win
+            hinted = []
+
+            def show():
+                win.show()
+                with contextlib.suppress(Exception):     # chỉ khôi phục khi đang thu nhỏ (đang phóng to thì giữ)
+                    from System.Windows.Forms import FormWindowState
+                    if win.native.WindowState == FormWindowState.Minimized:
+                        win.restore()
+
+            def quit_all():
+                quitting.set()
+                win.destroy()
+
+            icon = desktop.start_tray(show, quit_all)
+
+            def on_closing():
+                # đóng cửa sổ = thu xuống khay: tool vẫn nhận / đăng bài (Cài đặt › Đóng cửa sổ vẫn chạy nền)
+                if quitting.is_set() or not icon or not st.get("close_to_tray"):
+                    return True
+                win.hide()
+                if not hinted:
+                    hinted.append(1)
+                    with contextlib.suppress(Exception):
+                        icon.notify("teletofb vẫn chạy nền ở đây. Bấm đúp biểu tượng để mở lại, chuột phải › "
+                                    "Thoát hẳn để tắt.", "teletofb")
+                return False
+
+            win.events.closing += on_closing
+            desktop.show_hook = show
+            webview.start(desktop.load_frameless, (win, url))
+            shutdown()
+            if icon:
+                icon.stop()
             return
         except Exception as e:      # noqa: BLE001 — không có WebView2 / pywebview: dùng trình duyệt
             print("Không mở được cửa sổ app, dùng trình duyệt:", e)
-    webbrowser.open(url)
+    icon = desktop.start_tray(lambda: webbrowser.open(url), shutdown)
+    if not a.tray:
+        webbrowser.open(url)
     try:
-        t.join()
+        while t.is_alive() and not quitting.is_set():
+            t.join(1)
     except KeyboardInterrupt:
         pass
+    shutdown()
+    if icon:
+        icon.stop()
 
 
 if __name__ == "__main__":

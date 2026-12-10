@@ -45,12 +45,87 @@ class Worker:
         self._acc_locks: dict[int, threading.Lock] = {}
         self._dl_locks: dict[int, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        self._alerts: dict[str, str] = {}   # cảnh báo đang mở: key -> nội dung (không gửi lặp, báo khi hết)
+        self._bot_err_since: dict[int, float] = {}
 
     def start(self):
         browsers.install_engine_background()
         for target, name in ((self._bots_loop, "bots"), (self._post_loop, "fb-post"),
-                             (self._resume_late_links, "late-links")):
+                             (self._resume_late_links, "late-links"), (self._watch, "watch")):
             threading.Thread(target=target, daemon=True, name=name).start()
+
+    # ---------------- cảnh báo cho admin ----------------
+    def send_alert(self, text: str) -> bool:
+        """Gửi 1 tin cảnh báo vào chat Telegram admin đã chọn (Cài đặt › Cảnh báo). Chưa chọn -> chỉ ghi nhật ký."""
+        target = str(self.st.get("alert_chat") or "")
+        bid, _, cid = target.partition(":")
+        if not (bid.isdecimal() and cid and self.st.bot(int(bid))):
+            return False
+        try:
+            self.client(int(bid)).send(cid, "teletofb — " + text)
+            return True
+        except Exception as e:      # noqa: BLE001
+            self.st.log(f"Không gửi được cảnh báo Telegram: {e}", "error")
+            return False
+
+    def alert(self, key: str, text: str) -> None:
+        """Cảnh báo theo tình trạng: chỉ gửi lần đầu (không lặp mỗi phút); resolve(key) khi đã ổn."""
+        if key in self._alerts:
+            return
+        self._alerts[key] = text
+        self.st.log(f"Cảnh báo: {text}", "error")
+        threading.Thread(target=self.send_alert, args=(text,), daemon=True, name="alert").start()
+
+    def resolve(self, key: str, text: str) -> None:
+        if self._alerts.pop(key, None) is not None:
+            self.st.log(f"Đã ổn: {text}")
+            threading.Thread(target=self.send_alert, args=("✅ " + text,), daemon=True, name="alert").start()
+
+    def _watch(self):
+        """Mỗi phút kiểm tra những chuyện admin cần biết khi không ngồi trước máy."""
+        while not self.stop.wait(60):
+            try:
+                self._check_health()
+            except Exception as e:      # noqa: BLE001
+                print("Kiểm tra tình trạng lỗi:", e, flush=True)
+
+    def _check_health(self, now: float | None = None) -> None:
+        now = now or time.time()
+        for a in self.st.accounts("facebook"):
+            key = f"fb{a['id']}"
+            if a["status"] in ("expired", "checkpoint"):
+                self.alert(key, f"🔒 Facebook {a['name']}: " + ("hết phiên — mở teletofb › Kết nối › Đăng nhập lại"
+                           if a["status"] == "expired" else "Facebook bắt xác minh — mở trình duyệt của tài khoản để "
+                           "xử lý") + ". Bài lên các Page của tài khoản này đang tạm dừng.")
+            elif a["status"] == "logged_in":
+                self.resolve(key, f"Facebook {a['name']} đã đăng nhập lại — đăng bài tiếp")
+        for b in self.st.bots():
+            bs = bot_state.get(b["id"]) or {}
+            key = f"bot{b['id']}"
+            if b["enabled"] and bs.get("error"):
+                first = self._bot_err_since.setdefault(b["id"], now)
+                if now - first >= 300:          # lỗi kéo dài 5 phút (mạng chập chờn thì thôi)
+                    self.alert(key, f"🤖 Bot @{b['username']} không nhận được bài: {bs['error'][:200]}")
+            else:
+                self._bot_err_since.pop(b["id"], None)
+                self.resolve(key, f"Bot @{b['username']} nhận bài lại bình thường")
+        run = self.st.q("SELECT id, updated_at FROM jobs WHERE status='running'")
+        if run and now - run[0]["updated_at"] > 3600:
+            self.alert("stuck", "⏱ Một bài đăng đã chạy hơn 1 giờ chưa xong — có thể trình duyệt bị treo, "
+                                "hãy khởi động lại teletofb.")
+        elif not run:
+            self.resolve("stuck", "Hết bài đăng bị treo")
+        nxt = self.st.next_job()
+        wait = float(self.st.get("interval_min") or 0) * 60
+        if nxt and not run and now - max(nxt["updated_at"], self.st.last_real_post_ts()) > wait + 1800:
+            self.alert("queue", "⏱ Có bài chờ đăng hơn 30 phút mà hàng đăng không chạy — kiểm tra teletofb.")
+        elif not nxt or run:
+            self.resolve("queue", "Hàng đăng chạy lại bình thường")
+        free = shutil.disk_usage(DATA).free
+        if free < 1 << 30:
+            self.alert("disk", f"💾 Ổ đĩa sắp đầy (còn {free / (1 << 20):.0f} MB) — video mới có thể không tải được.")
+        elif free > 2 << 30:
+            self.resolve("disk", "Ổ đĩa đã đủ chỗ trống")
 
     # ---------------- đăng nhập ----------------
     def start_login(self, aid: int) -> None:
@@ -449,7 +524,10 @@ class Worker:
             _wake.clear()
             job = self.st.next_job()
             if not job:
-                state["post"], state["next_at"] = "", 0
+                held = self.st.held_jobs()
+                state["post"] = ("Bài của " + ", ".join(held["accounts"]) + " đang tạm dừng — Facebook cần đăng nhập "
+                                 "lại / xác minh") if held["accounts"] else ""
+                state["next_at"] = held["retry_at"]
                 continue
             cfg = self.st.settings()
             if not job["dry"]:
@@ -518,14 +596,7 @@ class Worker:
                     threading.Thread(target=self._late_link, daemon=True, name=f"link-{jid}",
                                      args=(jid, post, page, text, res.get("posted_at") or int(time.time()))).start()
         except Exception as e:      # noqa: BLE001
-            msg = str(e) or type(e).__name__
-            self.st.update_job(jid, status="failed", error=msg[:800], shot=getattr(e, "shot", "") or None)
-            self.st.log(f"{label}: LỖI — {msg}", "error")
-            if not job["dry"]:
-                self.notify(post, f"❌ Bài #{post['id']} đăng lên {page['name']} bị lỗi: {msg[:300]}")
-            state["post_error"] = f"{label}: {msg}"
-            if "hết" in msg and "Phiên Facebook" in msg:
-                self.st.update_account(page["account_id"], status="expired")
+            self._job_failed(job, post, page, label, text, e)
         finally:
             state["post"] = ""
             try:
@@ -533,25 +604,67 @@ class Worker:
             except Exception as e:      # noqa: BLE001 — dọn file lỗi (file đang mở…) không ảnh hưởng việc đăng
                 print("Dọn ảnh/video cũ lỗi:", e, flush=True)
 
+    RETRY_DELAYS = (60, 300, 900)       # lỗi tạm thời (trước khi bấm Đăng): thử lại sau 1, 5, 15 phút
+
+    def _job_failed(self, job: dict, post: dict, page: dict, label: str, text: str, e: Exception) -> None:
+        """Xử lý lỗi đăng theo loại (fb.PostError.kind) — không bao giờ tự đăng lại khi bài có thể đã lên."""
+        jid, msg = job["id"], str(e) or type(e).__name__
+        kind = getattr(e, "kind", "temp")
+        shot = getattr(e, "shot", "") or None
+        if job["dry"]:
+            kind = "dry"
+        if kind == "unsure":
+            self.st.update_job(jid, status="unsure", error=f"{msg} — tool đang tự dò bài trên Page", shot=shot)
+            self.st.log(f"{label}: CHƯA RÕ đã lên chưa — {msg}. Đang dò bài trên Page…", "error")
+            self.notify(post, f"⏳ Bài #{post['id']}: đã bấm Đăng lên {page['name']} nhưng Facebook chưa xác nhận — "
+                              "tool đang dò bài trên Page, sẽ báo lại.")
+            threading.Thread(target=self._late_link, daemon=True, name=f"verify-{jid}",
+                             args=(jid, post, page, text, int(time.time()) - 600, True)).start()
+            return
+        if kind in ("session", "checkpoint"):
+            # giữ việc trong hàng (không tính là lỗi): đăng nhập / xác minh xong là tự đăng tiếp
+            self.st.update_account(page["account_id"], status="expired" if kind == "session" else "checkpoint")
+            self.st.update_job(jid, status="queued", error=f"Tạm dừng — {msg}", shot=shot)
+            self.st.log(f"{label}: tạm dừng — {msg}", "error")
+            self.alert(f"fb{page['account_id']}", f"🔒 Facebook ({page['name']}): {msg}")
+            return
+        attempts = int(job.get("attempts") or 0) + 1
+        if kind == "temp" and attempts <= len(self.RETRY_DELAYS):
+            at = int(time.time()) + self.RETRY_DELAYS[attempts - 1]
+            self.st.update_job(jid, status="queued", attempts=attempts, retry_at=at, shot=shot,
+                               error=f"{msg} — tự thử lại lúc {time.strftime('%H:%M', time.localtime(at))} "
+                                     f"(lần {attempts}/{len(self.RETRY_DELAYS)})")
+            self.st.log(f"{label}: lỗi tạm thời, sẽ thử lại lúc {time.strftime('%H:%M', time.localtime(at))} — {msg}",
+                        "error")
+            return
+        self.st.update_job(jid, status="failed", error=msg[:800], shot=shot, attempts=attempts)
+        self.st.log(f"{label}: LỖI — {msg}", "error")
+        state["post_error"] = f"{label}: {msg}"
+        if not job["dry"]:
+            self.notify(post, f"❌ Bài #{post['id']} đăng lên {page['name']} bị lỗi: {msg[:300]}")
+            self.send_alert(f"❌ Bài #{post['id']} → {page['name']}: chưa đăng được — {msg[:300]}")
+
     def _acc_lock(self, aid: int) -> threading.Lock:
         """1 việc trình duyệt / tài khoản Facebook tại 1 thời điểm (đăng bài vs tìm lại link)."""
         with self._locks_guard:
             return self._acc_locks.setdefault(int(aid), threading.Lock())
 
     def _resume_late_links(self):
-        """Tool tắt khi đang chờ link bài video -> mở lại thì tìm tiếp (bài đăng trong 6 giờ qua, chưa có link)."""
+        """Tool tắt khi đang chờ link bài video / đang dò bài chưa rõ -> mở lại thì tìm tiếp (trong 6 giờ qua)."""
         if self.stop.wait(30):
             return
-        for j in self.st.q("SELECT * FROM jobs WHERE status='done' AND dry=0 AND (url IS NULL OR url='') "
-                           "AND updated_at > ?", (time.time() - 6 * 3600,)):
+        for j in self.st.q("SELECT * FROM jobs WHERE dry=0 AND updated_at > ? AND (status='unsure' OR "
+                           "(status='done' AND (url IS NULL OR url='')))", (time.time() - 6 * 3600,)):
             post, page = self.st.post(j["post_id"]), self.st.page(j["page_id"])
             if post and page:
                 text = render(post["text"], post["chat_title"], self.st.settings())
                 threading.Thread(target=self._late_link, daemon=True, name=f"link-{j['id']}",
-                                 args=(j["id"], post, page, text, int(j["updated_at"]) - 900)).start()
+                                 args=(j["id"], post, page, text, int(j["updated_at"]) - 900,
+                                       j["status"] == "unsure")).start()
 
-    def _late_link(self, jid: int, post: dict, page: dict, text: str, since: int):
-        """Bài chưa có link ngay (video đang xử lý): tìm lại sau 1, 2, 4, 8 phút; thấy thì lưu + báo Telegram."""
+    def _late_link(self, jid: int, post: dict, page: dict, text: str, since: int, unsure: bool = False):
+        """Bài chưa có link ngay (video đang xử lý): tìm lại sau 1, 2, 4, 8 phút; thấy thì lưu + báo Telegram.
+        unsure=True: chưa chắc bài đã lên — thấy bài thì chuyển 'Đã đăng'; không thấy thì để người dùng quyết định."""
         label = f"Bài #{post['id']} → {page['name']}"
         for delay in (60, 120, 240, 480):
             if self.stop.wait(delay):
@@ -562,11 +675,26 @@ class Worker:
             except Exception as e:      # noqa: BLE001
                 print(f"{label}: tìm link lỗi: {e}", flush=True)
                 url = ""
+            j = self.st.job(jid)
+            if unsure and (not j or j["status"] != "unsure"):
+                return                          # người dùng đã tự xử lý (Đã lên rồi / Đăng lại)
             if url:
+                if unsure:
+                    self.st.update_job(jid, status="done", url=url, error=None)
+                    self.st.log(f"{label}: đã thấy bài trên Page — {url}")
+                    self.notify(post, f"✅ Bài #{post['id']} đã lên {page['name']}\n{url}")
+                    return
                 self.st.update_job(jid, touch=False, url=url)
                 self.st.log(f"{label}: đã có link — {url}")
                 self.notify(post, f"🔗 Link bài #{post['id']} trên {page['name']}:\n{url}")
                 return
+        if unsure:
+            self.st.update_job(jid, touch=False, error="Sau 15 phút chưa thấy bài trên Page — mở Page kiểm tra rồi bấm "
+                                                        "'Đã lên rồi' hoặc 'Chưa lên — đăng lại'")
+            self.st.log(f"{label}: 15 phút chưa thấy bài trên Page — cần bạn kiểm tra", "error")
+            self.send_alert(f"⚠️ Bài #{post['id']} → {page['name']}: không chắc đã lên Page. Mở teletofb › Bài viết "
+                            "để xác nhận (tool sẽ không tự đăng lại).")
+            return
         self.st.log(f"{label}: 15 phút vẫn chưa thấy bài trong mục Đã đăng — kiểm tra Page", "error")
         self.notify(post, f"⚠️ Bài #{post['id']}: sau 15 phút vẫn chưa thấy bài trên {page['name']} — "
                           "Facebook có thể còn xử lý video hoặc bài bị lỗi, kiểm tra mục Đã đăng của Page.")

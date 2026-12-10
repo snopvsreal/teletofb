@@ -46,9 +46,44 @@ CONFIRM_S = 300
 
 
 class PostError(RuntimeError):
-    def __init__(self, msg: str, shot: str = ""):
+    """kind — worker dựa vào đây để xử lý:
+    temp     : lỗi trước khi bấm Đăng (mạng, trang tải chậm, nút chưa hiện…) -> tự thử lại được, không sợ trùng
+    unsure   : lỗi SAU khi đã bấm Đăng -> bài có thể đã lên; KHÔNG tự đăng lại, phải dò Page / hỏi người dùng
+    session  : hết phiên Facebook            checkpoint : Facebook bắt xác minh / kiểm tra bảo mật
+    page     : sai Page / mất quyền Page      rejected   : Facebook báo lỗi rõ ràng, bài không lên
+    content  : bài không hợp lệ (trống…)"""
+
+    def __init__(self, msg: str, shot: str = "", kind: str = "temp"):
         super().__init__(msg)
         self.shot = shot
+        self.kind = kind
+
+
+# Facebook chặn / bắt xác minh: địa chỉ trang hoặc chữ trên trang
+BLOCK_URLS = ("/checkpoint", "/login", "two_step_verification", "/captcha")
+BLOCK_PHRASES = ("xác nhận danh tính", "xác minh danh tính", "confirm your identity", "tài khoản của bạn đã bị khóa",
+                 "tài khoản của bạn đã bị khoá", "your account has been locked", "we suspended your account",
+                 "chúng tôi đã đình chỉ tài khoản", "nhập mã trong hình", "enter the characters you see")
+# (không dùng "kiểm tra bảo mật" / "security check": trùng tên tính năng "Kiểm tra bảo mật" trong menu Facebook)
+
+
+def blocked(page) -> str:
+    """Facebook đang bắt đăng nhập lại / xác minh / kiểm tra bảo mật? -> mô tả ngắn, không thì ""."""
+    url = (page.url or "").lower()
+    if any(w in url for w in BLOCK_URLS):
+        return "Facebook bắt đăng nhập lại / xác minh tài khoản"
+    try:
+        body = page.inner_text("body", timeout=5000).lower()
+    except Exception:       # noqa: BLE001
+        return ""
+    hit = next((p for p in BLOCK_PHRASES if p in body), "")
+    return f"Facebook yêu cầu xác minh ('{hit}')" if hit else ""
+
+
+def _block_error(page, log_dir, stamp, why: str) -> PostError:
+    return PostError(f"{why} — mở trình duyệt của tài khoản (tab Kết nối › Mở trình duyệt) để xử lý, "
+                     "các bài của tài khoản này tạm dừng tới khi xong", _shot(page, log_dir, stamp, "blocked"),
+                     kind="checkpoint")
 
 
 def _esc(s: str) -> str:
@@ -78,6 +113,9 @@ def _shot(page, log_dir: Path, stamp: str, tag: str) -> str:
 
 
 def _stuck(page, log_dir, stamp, step, hint=""):
+    why = blocked(page)
+    if why:                 # kẹt vì Facebook chặn -> báo đúng lý do (tạm dừng tài khoản, không thử lại vô ích)
+        return _block_error(page, log_dir, stamp, why)
     shot = _shot(page, log_dir, stamp, "stuck")
     return PostError(f"Kẹt ở bước '{step}' (trang: {page.url[:90]}) — {hint or 'Facebook không hiện nút cần bấm'}",
                      shot)
@@ -231,7 +269,7 @@ def _wait_confirm(page, before: str, composer_part: str, log_dir: Path, stamp: s
         page.wait_for_timeout(2000)
         if any(w in page.url for w in ("/login", "checkpoint")):
             raise PostError("Facebook chuyển sang trang đăng nhập / kiểm tra bảo mật sau khi bấm Đăng — "
-                            "chưa chắc đã đăng, kiểm tra Page", _shot(page, log_dir, stamp, "after"))
+                            "chưa chắc đã đăng, kiểm tra Page", _shot(page, log_dir, stamp, "after"), kind="unsure")
         if composer_part not in page.url:
             ok = True
             break
@@ -265,8 +303,10 @@ def _wait_confirm(page, before: str, composer_part: str, log_dir: Path, stamp: s
                 done.last.click(timeout=5000)
                 page.wait_for_timeout(1000)
     if not ok:
-        raise PostError(f"Facebook báo: '{why}'" if why else
-                        "Bấm Đăng nhưng không thấy Facebook xác nhận — kiểm tra Page trước khi đăng lại", shot)
+        if why:
+            raise PostError(f"Facebook báo: '{why}'", shot, kind="rejected")
+        raise PostError("Bấm Đăng nhưng chưa thấy Facebook xác nhận — bài có thể đã lên (video xử lý chậm)", shot,
+                        kind="unsure")
     return shot
 
 
@@ -301,10 +341,12 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
             raise PostError(str(e)) from e
         try:
             if not logged_in(ctx):
-                raise PostError("Phiên Facebook của tài khoản này đã hết — vào Tài khoản, bấm Đăng nhập lại")
+                raise PostError("Phiên Facebook của tài khoản này đã hết — tab Kết nối, bấm Đăng nhập lại",
+                                kind="session")
             page = browsers.work_page(ctx)
             page.set_default_timeout(ACTION_MS)
             page.set_default_navigation_timeout(NAV_MS)
+            clicked = False         # đã bấm Đăng/Chia sẻ chưa — sau đó mọi lỗi đều là "chưa chắc đã đăng"
             try:
                 on_step("Mở Business Suite › Tạo thước phim (Reel)")
                 page.goto(REELS.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
@@ -312,16 +354,17 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
                 try:
                     add.wait_for(timeout=WAIT_MS)
                 except Exception as e:
-                    if any(w in page.url for w in ("/login", "checkpoint")):
-                        raise PostError("Facebook bắt đăng nhập lại / kiểm tra bảo mật — vào Tài khoản bấm "
-                                        "Đăng nhập") from e
+                    why = blocked(page)
+                    if why:
+                        raise _block_error(page, log_dir, stamp, why) from e
                     raise _stuck(page, log_dir, stamp, "Mở trình tạo Reel", "không thấy nút Thêm video") from e
                 page.wait_for_timeout(2000)
                 if _url_asset(page.url) != str(asset_id):
                     raise PostError(f"Business Suite đã chuyển sang Page khác — tài khoản còn quản lý '{page_name}'? "
-                                    "Dừng để tránh đăng nhầm.")
+                                    "Dừng để tránh đăng nhầm.", kind="page")
                 if page.get_by_text(page_name, exact=True).count() == 0:
-                    raise PostError(f"Ô 'Đăng lên' không phải Page '{page_name}' — dừng để tránh đăng nhầm")
+                    raise PostError(f"Ô 'Đăng lên' không phải Page '{page_name}' — dừng để tránh đăng nhầm",
+                                    kind="page")
 
                 on_step("Tải video lên")
                 with page.expect_file_chooser(timeout=60_000) as fc:
@@ -389,6 +432,7 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
                 on_step("Bấm Chia sẻ")
                 before = page.inner_text("body").lower()
                 start = int(time.time())
+                clicked = True
                 share.click()
                 shot = _wait_confirm(page, before, "/reels_composer", log_dir, stamp)
                 url = ""
@@ -398,10 +442,13 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
                 except Exception as e:      # noqa: BLE001
                     print("Không lấy được link Reel:", e, flush=True)
                 return {"status": "published", "url": url, "shot": shot, "posted_at": start}
-            except PostError:
+            except PostError as e:
+                if clicked and e.kind in ("temp", "checkpoint"):
+                    e.kind = "unsure"
                 raise
             except Exception as e:
-                raise PostError(f"{type(e).__name__}: {str(e)[:300]}", _shot(page, log_dir, stamp, "error")) from e
+                raise PostError(f"{type(e).__name__}: {str(e)[:300]}", _shot(page, log_dir, stamp, "error"),
+                                kind="unsure" if clicked else "temp") from e
         finally:
             ctx.close()
 
@@ -426,7 +473,7 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
     stamp = time.strftime("%Y%m%d-%H%M%S")
     files = [Path(f) for f in files]
     if not text.strip() and not files:
-        raise PostError("Bài trống (không có chữ lẫn ảnh/video)")
+        raise PostError("Bài trống (không có chữ lẫn ảnh/video)", kind="content")
     with sync_playwright() as pw:
         on_step("Mở hồ sơ trình duyệt")
         try:
@@ -435,10 +482,12 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
             raise PostError(str(e)) from e
         try:
             if not logged_in(ctx):
-                raise PostError("Phiên Facebook của tài khoản này đã hết — vào Tài khoản, bấm Đăng nhập lại")
+                raise PostError("Phiên Facebook của tài khoản này đã hết — tab Kết nối, bấm Đăng nhập lại",
+                                kind="session")
             page = browsers.work_page(ctx)
             page.set_default_timeout(ACTION_MS)
             page.set_default_navigation_timeout(NAV_MS)
+            clicked = False         # đã bấm Đăng/Chia sẻ chưa — sau đó mọi lỗi đều là "chưa chắc đã đăng"
             try:
                 on_step("Mở Business Suite › Tạo bài viết")
                 page.goto(COMPOSER.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
@@ -446,16 +495,17 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
                 try:
                     add.wait_for(timeout=WAIT_MS)
                 except Exception as e:
-                    if any(w in page.url for w in ("/login", "checkpoint")):
-                        raise PostError("Facebook bắt đăng nhập lại / kiểm tra bảo mật — vào Tài khoản bấm "
-                                        "Đăng nhập") from e
+                    why = blocked(page)
+                    if why:
+                        raise _block_error(page, log_dir, stamp, why) from e
                     raise _stuck(page, log_dir, stamp, "Mở trình tạo bài viết", "không thấy nút Thêm ảnh/video") from e
                 page.wait_for_timeout(2000)
                 if _url_asset(page.url) != str(asset_id):
                     raise PostError(f"Business Suite đã chuyển sang Page khác — tài khoản còn quản lý '{page_name}'? "
-                                    "Dừng để tránh đăng nhầm.")
+                                    "Dừng để tránh đăng nhầm.", kind="page")
                 if page.get_by_text(page_name, exact=True).count() == 0:
-                    raise PostError(f"Ô 'Đăng lên' không phải Page '{page_name}' — dừng để tránh đăng nhầm")
+                    raise PostError(f"Ô 'Đăng lên' không phải Page '{page_name}' — dừng để tránh đăng nhầm",
+                                    kind="page")
 
                 if text.strip():
                     on_step("Điền nội dung")
@@ -488,6 +538,7 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
                 on_step("Bấm Đăng")
                 before = page.inner_text("body").lower()
                 start = int(time.time())
+                clicked = True
                 post_btn.click()
                 shot = _wait_confirm(page, before, "/composer", log_dir, stamp)
                 url = ""
@@ -497,10 +548,13 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
                 except Exception as e:      # noqa: BLE001 — bài đã lên, lỗi lấy link không tính là lỗi đăng
                     print("Không lấy được link bài:", e, flush=True)
                 return {"status": "published", "url": url, "shot": shot, "posted_at": start}
-            except PostError:
+            except PostError as e:
+                if clicked and e.kind in ("temp", "checkpoint"):
+                    e.kind = "unsure"
                 raise
             except Exception as e:
-                raise PostError(f"{type(e).__name__}: {str(e)[:300]}", _shot(page, log_dir, stamp, "error")) from e
+                raise PostError(f"{type(e).__name__}: {str(e)[:300]}", _shot(page, log_dir, stamp, "error"),
+                                kind="unsure" if clicked else "temp") from e
         finally:
             ctx.close()
 

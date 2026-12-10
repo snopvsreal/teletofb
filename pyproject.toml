@@ -1,6 +1,6 @@
 [project]
 name = "teletofb"
-version = "0.3.2"
+version = "0.3.3"
 description = "Lấy bài từ Telegram (tài khoản / bot) và đăng lên Fanpage Facebook bằng trình duyệt vân tay ShardX"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -12,6 +12,8 @@ dependencies = [
     "shardx==2.1.7",            # GHIM: browsers._use_mirror thay hàm nội bộ của SDK — nâng thì thử lại
     "pyrofork>=2.3.69",
     "tgcrypto-pyrofork>=1.2.8",
+    "pystray>=0.19",
+    "pillow>=10",
 ]
 
 [tool.uv]

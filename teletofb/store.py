@@ -5,7 +5,8 @@ accounts : tài khoản Facebook, mỗi tài khoản 1 hồ sơ trình duyệt S
 fb_pages : Fanpage của tài khoản Facebook (quét sau khi đăng nhập)
 bots     : bot Telegram nhận bài + Page gắn với bot; bot_chats = nhóm / kênh bot đang ở
 posts    : bài lấy từ Telegram (album nhiều ảnh = 1 bài). status: collecting -> pending -> queued | skipped
-jobs     : việc đăng 1 bài lên 1 Page. status: queued -> running -> done | failed | dry_ok   (hoặc cancelled)
+jobs     : việc đăng 1 bài lên 1 Page. status: queued -> running -> done | failed | dry_ok | unsure (hoặc cancelled)
+           unsure = đã bấm Đăng nhưng chưa chắc bài lên — không bao giờ tự đăng lại
 """
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS accounts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,              -- facebook | telegram
-    name TEXT, status TEXT DEFAULT 'new',   -- new | logged_in | expired
+    name TEXT, status TEXT DEFAULT 'new',   -- new | logged_in | expired | checkpoint (Facebook bắt xác minh)
     info TEXT DEFAULT '{}',          -- {fb_user, user_id, chats:[…]}
     created_at INTEGER
 );
@@ -98,6 +99,8 @@ DEFAULTS = {
     "tg_api_id": "",            # API ID + Hash (my.telegram.org) để tải file > 20 MB qua MTProto
     "tg_api_hash": "",
     "tg_phone": "",             # số điện thoại đã dùng lấy API ID (điền sẵn lần sau)
+    "alert_chat": "",           # "bot_id:chat_id" — chat Telegram riêng của admin nhận cảnh báo ("" = không gửi)
+    "close_to_tray": True,      # đóng cửa sổ = thu xuống khay, tool vẫn chạy nền
     "merge_sec": 60,            # gộp tin liên tiếp của cùng người gửi trong … giây thành 1 bài (0 = không gộp)
 }
 
@@ -129,9 +132,13 @@ class Store:
             self.c.execute("ALTER TABLE bots ADD COLUMN notify INTEGER DEFAULT 1")
         # đang chạy dở lúc tắt app: chạy thử -> đưa về hàng đợi; đăng thật -> KHÔNG tự chạy lại (có thể đã bấm Đăng,
         # chạy lại = đăng trùng) mà báo lỗi để người dùng kiểm tra Page rồi mới Thử lại
+        jcols = {r[1] for r in self.c.execute("PRAGMA table_info(jobs)")}
+        if "attempts" not in jcols:     # tự thử lại lỗi tạm thời: số lần đã thử + lúc được chạy lại
+            self.c.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER DEFAULT 0")
+            self.c.execute("ALTER TABLE jobs ADD COLUMN retry_at INTEGER DEFAULT 0")
         self.c.execute("UPDATE jobs SET status='queued' WHERE status='running' AND dry=1")
-        self.c.execute("UPDATE jobs SET status='failed', error=? WHERE status='running' AND dry=0",
-                       ("Tool bị tắt giữa lúc đăng — có thể bài ĐÃ lên Page. Kiểm tra Page trước khi bấm Thử lại.",))
+        self.c.execute("UPDATE jobs SET status='unsure', error=? WHERE status='running' AND dry=0",
+                       ("Tool bị tắt giữa lúc đăng — có thể bài ĐÃ lên Page. Tool sẽ tự dò bài trên Page.",))
         self.c.commit()
         # bản cũ: 1 bot trong Cài đặt -> chuyển thành 1 dòng trong bảng bots (giữ Page + bộ lọc đã chọn)
         # bản cũ có công tắc tổng 'running' -> giờ bật/tắt từng bot; đang tắt tổng thì tắt hết bot (không tự chạy)
@@ -353,7 +360,7 @@ class Store:
         a, b = self.post(keep), self.post(drop)
         if not a or not b:
             raise ValueError("Không có bài này")
-        busy = self.q("SELECT 1 FROM jobs WHERE post_id IN (?,?) AND dry=0 AND status IN ('queued','running','done')",
+        busy = self.q("SELECT 1 FROM jobs WHERE post_id IN (?,?) AND dry=0 AND status IN ('queued','running','done','unsure')",
                       (keep, drop))
         if busy or a["status"] != "pending" or b["status"] != "pending":     # collecting = có thể đang tải dở
             raise ValueError("Chỉ gộp được 2 bài đang chờ duyệt (chưa đăng / chưa vào hàng đăng)")
@@ -426,7 +433,7 @@ class Store:
         việc đang chờ / đang chạy)."""
         now = int(time.time())
         n = 0
-        states = "('queued','running')" if again else "('queued','running','done')"
+        states = "('queued','running','unsure')" if again else "('queued','running','done','unsure')"
         with self.lock:
             for pg in pages:
                 busy = self.c.execute("SELECT 1 FROM jobs WHERE post_id=? AND page_id=? AND dry=? AND status IN "
@@ -437,7 +444,8 @@ class Store:
                                      "('failed','cancelled','dry_ok') ORDER BY id DESC LIMIT 1",
                                      (pid, pg["id"], int(dry))).fetchone()
                 if old:             # lần trước lỗi / huỷ -> dùng lại dòng đó, không thêm dòng trùng
-                    self.c.execute("UPDATE jobs SET status='queued', error=NULL, updated_at=? WHERE id=?",
+                    self.c.execute("UPDATE jobs SET status='queued', error=NULL, attempts=0, retry_at=0, updated_at=? "
+                                   "WHERE id=?",
                                    (now, old["id"]))
                     n += 1
                     continue
@@ -450,8 +458,18 @@ class Store:
         return n
 
     def next_job(self) -> dict | None:
-        r = self.q("SELECT * FROM jobs WHERE status='queued' ORDER BY dry DESC, id LIMIT 1")
+        """Việc tiếp theo được chạy: bỏ qua việc đang chờ thử lại và việc của tài khoản Facebook hết phiên / bị chặn
+        (giữ nguyên trong hàng — đăng nhập lại là tự chạy tiếp)."""
+        r = self.q(f"SELECT j.* FROM jobs j {_JOB_ACC} WHERE j.status='queued' AND COALESCE(j.retry_at,0) <= ? AND "
+                   f"{_ACC_OK} ORDER BY j.dry DESC, j.id LIMIT 1", (time.time(),))
         return r[0] if r else None
+
+    def held_jobs(self) -> dict:
+        """Việc đang chờ nhưng chưa chạy được: {retry_at: sớm nhất, accounts: [tên tài khoản bị giữ]}."""
+        r = self.q(f"SELECT MIN(j.retry_at) AS t FROM jobs j {_JOB_ACC} WHERE j.status='queued' AND j.retry_at > ? "
+                   f"AND {_ACC_OK}", (time.time(),))
+        accs = self.q(f"SELECT DISTINCT a.name FROM jobs j {_JOB_ACC} WHERE j.status='queued' AND NOT {_ACC_OK}")
+        return {"retry_at": int(r[0]["t"] or 0) if r else 0, "accounts": [a["name"] for a in accs]}
 
     def update_job(self, jid: int, touch: bool = True, **kw) -> None:
         """touch=False: không đổi updated_at (vd chỉ bổ sung link — giữ mốc giờ đăng để tính giãn cách)."""
@@ -465,8 +483,19 @@ class Store:
         return r[0] if r else None
 
     def last_real_post_ts(self) -> int:
-        r = self.q("SELECT MAX(updated_at) AS t FROM jobs WHERE dry=0 AND status IN ('done','failed')")
+        r = self.q("SELECT MAX(updated_at) AS t FROM jobs WHERE dry=0 AND status IN ('done','failed','unsure')")
         return int(r[0]["t"] or 0) if r else 0
+
+    def recent_jobs(self, limit: int = 6) -> list[dict]:
+        """Việc đăng thật gần nhất (trang chủ): kèm đầu nội dung bài để nhận ra."""
+        return self.q("SELECT j.id, j.post_id, j.page_name, j.status, j.url, j.updated_at, "
+                      "substr(p.text, 1, 120) AS text FROM jobs j JOIN posts p ON p.id=j.post_id "
+                      "WHERE j.dry=0 AND j.status IN ('done','failed','unsure','running') "
+                      "ORDER BY j.updated_at DESC, j.id DESC LIMIT ?", (limit,))
+
+    def done_since(self, ts: float) -> int:
+        return self.q("SELECT COUNT(*) AS n FROM jobs WHERE dry=0 AND status='done' AND updated_at >= ?",
+                      (ts,))[0]["n"]
 
     def counts(self) -> dict:
         out = {}
@@ -475,6 +504,10 @@ class Store:
         for r in self.q("SELECT status, COUNT(*) AS n FROM jobs WHERE dry=0 GROUP BY status"):
             out["job_" + r["status"]] = r["n"]
         return out
+
+
+_JOB_ACC = "LEFT JOIN fb_pages pg ON pg.id=j.page_id LEFT JOIN accounts a ON a.id=pg.account_id"
+_ACC_OK = "COALESCE(a.status,'') NOT IN ('expired','checkpoint')"
 
 
 def _join(a: str, b: str) -> str:

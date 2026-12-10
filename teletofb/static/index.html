@@ -2,136 +2,279 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>teletofb</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--line:#e3e6ea;--text:#1d232b;--mute:#667085;--acc:#0f766e;--acc2:#e6f4f2;
-  --red:#b42318;--red2:#fdecea;--amber:#9a6700;--amber2:#fff6e0;--blue:#175cd3;--blue2:#eaf1fd;--r:10px}
-@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1b1e23;--line:#2c3138;--text:#e7e9ec;--mute:#98a2b3;
-  --acc:#2bb3a3;--acc2:#16302d;--red:#f97066;--red2:#3a1d1b;--amber:#f5c04a;--amber2:#352b12;--blue:#84adff;--blue2:#1a2538}}
+/* teletofb — cùng ngôn ngữ thiết kế với dytool ("Bàn làm việc yên tĩnh"): nền ấm trung tính, menu trái nằm thẳng trên
+   nền, trang là 1 tấm trắng, góc vuông, 1 màu nhấn xanh mòng két, font Be Vietnam Pro. Chỉ cho app máy tính. */
+@font-face{font-family:"BVP tt";font-weight:400;font-display:swap;src:url(/static/fonts/bevietnampro-400-vietnamese.woff2) format("woff2");unicode-range:U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB}
+@font-face{font-family:"BVP tt";font-weight:400;font-display:swap;src:url(/static/fonts/bevietnampro-400-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20C0,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"BVP tt";font-weight:400;font-display:swap;src:url(/static/fonts/bevietnampro-400-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"BVP tt";font-weight:500;font-display:swap;src:url(/static/fonts/bevietnampro-500-vietnamese.woff2) format("woff2");unicode-range:U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB}
+@font-face{font-family:"BVP tt";font-weight:500;font-display:swap;src:url(/static/fonts/bevietnampro-500-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20C0,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"BVP tt";font-weight:500;font-display:swap;src:url(/static/fonts/bevietnampro-500-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:"BVP tt";font-weight:600 700;font-display:swap;src:url(/static/fonts/bevietnampro-600-vietnamese.woff2) format("woff2");unicode-range:U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB}
+@font-face{font-family:"BVP tt";font-weight:600 700;font-display:swap;src:url(/static/fonts/bevietnampro-600-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20C0,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"BVP tt";font-weight:600 700;font-display:swap;src:url(/static/fonts/bevietnampro-600-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+
+:root{--canvas:#f2f3f1;--surface:#fff;--raised:#fff;--sunken:#f6f7f5;--tile:#fff;--tile-line:#e3e7e4;--weak:#eef1ee;
+  --hover:#e8ebe8;--active:#dfe3e0;--row-hover:#f6f8f6;--field:#fff;--field-line:#cfd6d2;--btn:#fff;--btn-hover:#f3f5f3;--btn-line:#cfd6d2;
+  --line:#e7eae7;--line-strong:#cfd6d2;--t1:#16201c;--t2:#46534d;--t3:#66736d;
+  --primary:#0f766e;--primary-hover:#0b5f58;--primary-text:#0d6b63;--primary-tint:#0f766e14;
+  --ok-base:#15803d;--ok-text:#166534;--ok-tint:#15803d17;--warn-base:#c2620a;--warn-text:#8f4505;--warn-tint:#d9770621;
+  --err-base:#c0322a;--err-text:#a3241d;--err-tint:#c0322a17;--info-text:#1d5fa8;--info-tint:#2563eb14;
+  --shadow-float:0 0 0 1px #14201a0f,0 6px 16px -4px #14201a1f,0 20px 40px -12px #14201a29;--scroll:#00000026;
+  --font:"BVP tt","Be Vietnam Pro","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--mono:"Cascadia Mono",Consolas,monospace;
+  /* tên cũ dùng trong mã */
+  --bg:var(--sunken);--card:var(--tile);--text:var(--t1);--mute:var(--t3);--acc:var(--primary);--acc2:var(--primary-tint);
+  --red:var(--err-text);--red2:var(--err-tint);--amber:var(--warn-text);--amber2:var(--warn-tint);--blue:var(--info-text);--blue2:var(--info-tint);--r:0;
+  color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--canvas:#111513;--surface:#181d1b;--raised:#212825;--sunken:#141917;--tile:#1c2220;--tile-line:#2a322e;
+  --weak:#ffffff0d;--hover:#ffffff0f;--active:#ffffff1a;--row-hover:#ffffff08;--field:#141917;--field-line:#36403b;--btn:#212825;--btn-hover:#29312d;--btn-line:#36403b;
+  --line:#262d2a;--line-strong:#36403b;--t1:#ecf1ee;--t2:#b4c0ba;--t3:#8d9a94;
+  --primary:#3fb8a8;--primary-hover:#5fcabb;--primary-text:#6fd1c3;--primary-tint:#3fb8a81f;
+  --ok-base:#4cc477;--ok-text:#7fdc9d;--ok-tint:#4cc4771f;--warn-base:#f0a346;--warn-text:#f6c27f;--warn-tint:#f0a34621;
+  --err-base:#f0675c;--err-text:#ff9d93;--err-tint:#f0675c21;--info-text:#8fb8ff;--info-tint:#5b8cff1f;
+  --shadow-float:0 0 0 1px #ffffff12,0 12px 32px -8px #000000a6;--scroll:#ffffff2b;color-scheme:dark}}
+
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
-header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line)}
-header h1{font-size:16px;margin:0;font-weight:700}
-header h1 span{color:var(--acc)}
-nav{display:flex;gap:4px}
-nav button{background:none;border:0;padding:7px 12px;border-radius:8px;color:var(--mute);font:inherit;cursor:pointer}
-nav button.on{background:var(--acc2);color:var(--acc);font-weight:600}
+html,body{height:100%}
+body{margin:0;font:14px/20px var(--font);background:var(--canvas);color:var(--t1);overflow:hidden;-webkit-font-smoothing:antialiased}
+a{color:var(--primary-text);text-decoration:none}
+a:hover{text-decoration:underline;text-underline-offset:2px}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+h2{font-size:16px;line-height:24px;margin:0 0 8px;font-weight:600;letter-spacing:-.01em}
+h3{font-size:14px;line-height:20px;margin:0;font-weight:600}
+code{font-family:var(--mono);font-size:12px;background:var(--weak);padding:1px 5px}
+::-webkit-scrollbar{width:12px;height:12px}
+::-webkit-scrollbar-thumb{background:var(--scroll);border:4px solid transparent;background-clip:padding-box}
+::-webkit-scrollbar-thumb:hover{border-width:3px}
+::-webkit-scrollbar-track{background:transparent}
+nav.side,.statusbar,button,.tag,.chip,.badge,label,summary{user-select:none}
+
+/* ---------- khung: menu trái | tấm trang, thanh trạng thái dưới ---------- */
+.app{display:grid;grid-template-columns:228px minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:100vh;padding:8px 8px 0;column-gap:8px}
+nav.side{grid-row:1;background:var(--surface);padding:12px 10px 10px;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:2px 10px 12px;font-weight:650;font-size:15px;letter-spacing:-.01em}
+.brand svg{width:22px;height:22px;flex:none}
+.brand small{color:var(--t3);font-weight:400;font-size:12px}
+.nav-sec{margin:14px 10px 6px;font-size:11px;line-height:16px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--t3)}
+.nav-item{position:relative;display:flex;align-items:center;gap:10px;height:36px;padding:0 10px;border:0;background:none;width:100%;
+  color:var(--t2);font:inherit;font-weight:450;text-align:left;cursor:default}
+.nav-item:hover{background:var(--hover);color:var(--t1)}
+.nav-item:active{background:var(--active)}
+.nav-item.on{background:var(--primary-tint);color:var(--primary-text);font-weight:550}
+.nav-item svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.nav-item .label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{min-width:20px;height:20px;line-height:20px;text-align:center;padding:0 6px;font-size:11px;font-weight:600;background:var(--warn-tint);color:var(--warn-text);font-variant-numeric:tabular-nums}
+.nav-foot{margin-top:auto;padding:10px 10px 2px;border-top:1px solid var(--line);font-size:12px;line-height:17px;color:var(--t3)}
+.content{grid-row:1;background:var(--surface);overflow:auto;display:flex;flex-direction:column;min-height:0}
+.topbar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:16px;padding:10px 28px;min-height:52px;background:var(--surface);border-bottom:1px solid var(--line);flex:none}
+.crumb{font-size:13px;color:var(--t3);white-space:nowrap}
+.crumb b{color:var(--t1);font-weight:600;font-size:15px}
+.topstat{font-size:13px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+main{padding:22px 28px 48px;max-width:1240px;width:100%}
+.statusbar{grid-column:1/-1;grid-row:2;display:flex;align-items:center;min-height:30px;padding:0 4px;font-size:12px;color:var(--t3)}
+.sb-item{display:flex;align-items:center;gap:6px;padding:0 10px;height:30px;white-space:nowrap;min-width:0}
+.sb-item+.sb-item{border-left:1px solid var(--line-strong);height:14px}
+.sb-item b{color:var(--t1);font-weight:550}
+.sb-right{margin-left:auto}
 .grow{flex:1}
-.status{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:13px;max-width:420px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.dot{width:8px;height:8px;border-radius:50%;background:#98a2b3;flex:none}
-.dot.ok{background:#12b76a}.dot.err{background:var(--red)}
-main{max-width:1060px;margin:0 auto;padding:20px}
-button.b{border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 14px;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
-button.b:hover{border-color:var(--mute)}
-button.p{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
-button.d{color:var(--red)}
-button:disabled{opacity:.5;cursor:default}
-button.sm{padding:4px 10px;font-size:13px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:14px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--t3);flex:none}
+.dot.ok{background:var(--ok-base)}.dot.err{background:var(--err-base)}.dot.warn{background:var(--warn-base)}
+
+/* cửa sổ không thanh tiêu đề Windows (desktop.py / winchrome.py): kéo ở thanh trên + khe nền; 3 nút góc phải */
+.winctl{display:none}
+html.in-app .app,html.in-app .topbar,html.in-app .brand{app-region:drag}
+html.in-app nav.side,html.in-app main,html.in-app .statusbar{app-region:no-drag}
+html.in-app .topbar button,html.in-app .topbar a,html.in-app .winctl{app-region:no-drag}
+html.in-app .topbar{padding-right:150px}
+html.in-app .winctl{display:flex;position:fixed;top:0;right:0;z-index:30}
+.winctl button{display:inline-flex;align-items:center;justify-content:center;width:46px;height:32px;padding:0;border:0;background:transparent;color:var(--t2);cursor:default}
+.winctl button:hover{background:var(--hover);color:var(--t1)}
+.winctl button.close:hover{background:#c42b1c;color:#fff}
+.winctl svg{fill:none;stroke:currentColor;stroke-width:1}
+.winctl .i-restore,html.win-max .winctl .i-max{display:none}
+html.win-max .winctl .i-restore{display:inline}
+
+/* ---------- thẻ, chữ ---------- */
+.card{background:var(--tile);border:1px solid var(--tile-line);padding:16px 18px;margin-bottom:12px}
 .card h2{font-size:15px;margin:0 0 4px}
-.card h3{font-size:14px;margin:0}
-.hint{color:var(--mute);font-size:13px;margin:0 0 12px}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-input[type=text],input[type=password],input[type=number],input[type=search],textarea{font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 10px}
-input:focus,textarea:focus{outline:2px solid var(--acc2);border-color:var(--acc)}
-textarea{width:100%;resize:vertical;min-height:70px}
-label.ck{display:flex;gap:10px;align-items:flex-start;padding:8px 0;cursor:pointer}
-label.ck input{margin-top:3px;accent-color:var(--acc)}
-label.ck small{display:block;color:var(--mute)}
-.list{border:1px solid var(--line);border-radius:8px;max-height:300px;overflow:auto}
-.list label.ck{padding:7px 12px;border-bottom:1px solid var(--line)}
-.list label.ck:last-child{border-bottom:0}
-.empty{color:var(--mute);padding:24px;text-align:center}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chip{border:1px solid var(--line);background:var(--card);border-radius:99px;padding:4px 12px;cursor:pointer;font:inherit;font-size:13px;color:var(--mute)}
-.chip.on{border-color:var(--acc);color:var(--acc);background:var(--acc2);font-weight:600}
-.post{display:grid;gap:10px}
-.meta{display:flex;gap:10px;align-items:center;color:var(--mute);font-size:13px;flex-wrap:wrap}
-.meta b{color:var(--text)}
-.tag{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line);color:var(--mute);white-space:nowrap}
-.tag.ok{background:var(--acc2);color:var(--acc);border-color:transparent}
-.tag.err{background:var(--red2);color:var(--red);border-color:transparent}
-.tag.run{background:var(--blue2);color:var(--blue);border-color:transparent}
-.tag.wait{background:var(--amber2);color:var(--amber);border-color:transparent}
-.media{display:flex;gap:8px;flex-wrap:wrap}
-.media img,.media video{width:120px;height:120px;object-fit:cover;border-radius:8px;border:1px solid var(--line);background:#000}
-.media .miss{width:120px;height:120px;border-radius:8px;border:1px dashed var(--red);color:var(--red);font-size:12px;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px}
-.text{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;padding:10px 12px;background:var(--bg);border-radius:8px}
-.jobs{display:flex;flex-direction:column;gap:6px}
-.job{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px}
-.job .err{color:var(--red);flex-basis:100%;font-size:12.5px}
-a{color:var(--blue)}
-.banner{padding:10px 14px;border-radius:8px;margin-bottom:14px;font-size:13.5px}
-.banner.err{background:var(--red2);color:var(--red)}
-.banner.info{background:var(--blue2);color:var(--blue)}
-.log{font:12.5px/1.6 Consolas,monospace;white-space:pre-wrap}
-.log .error{color:var(--red)}
-.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--card);padding:9px 16px;border-radius:8px;opacity:0;transition:.2s;pointer-events:none;max-width:80vw;z-index:9}
-.toast.on{opacity:1}
-.sw{position:relative;width:38px;height:22px;flex:none}
-.sw input{opacity:0;width:0;height:0}
-.sw span{position:absolute;inset:0;background:var(--line);border-radius:99px;cursor:pointer;transition:.15s}
-.sw span:before{content:"";position:absolute;width:16px;height:16px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.15s}
-.sw input:checked+span{background:var(--acc)}
-.sw input:checked+span:before{transform:translateX(16px)}
-.grp{font-size:12px;color:var(--mute);padding:8px 12px 4px;background:var(--bg);text-transform:uppercase;letter-spacing:.4px}
-.acc{border:1px solid var(--line);border-radius:var(--r);padding:12px 14px;margin-top:12px}
-.acc .head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.step{font-size:13px;color:var(--blue);margin-top:8px}
-.step.err{color:var(--red)}.step.ok{color:var(--acc)}
-.pages{font-size:13px;color:var(--mute);margin-top:6px}
-details summary{cursor:pointer;font-weight:600}
+.hint{color:var(--t3);font-size:12.5px;line-height:18px;margin:0 0 12px}
+.sub{font-size:11px;line-height:16px;font-weight:500;color:var(--t3);margin:14px 0 6px;text-transform:uppercase;letter-spacing:.06em}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.empty{color:var(--t2);padding:24px;text-align:center}
 .head-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
 .head-row h2{margin:0}
-.form2{display:grid;grid-template-columns:minmax(120px,180px) minmax(200px,1fr) auto;gap:12px;align-items:end;max-width:640px}
-.field{display:flex;flex-direction:column;gap:5px;font-size:13px;font-weight:600}
+details summary{cursor:default;font-weight:600}
+
+/* ---------- nút ---------- */
+button.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:5px 12px;border:1px solid var(--btn-line);
+  background:var(--btn);color:var(--t1);font:inherit;font-weight:500;cursor:default;white-space:nowrap;transition:background .12s,border-color .12s}
+button.b:hover{background:var(--btn-hover)}
+button.b:active{background:var(--active)}
+button.p{background:var(--primary);border-color:var(--primary);color:#fff}
+button.p:hover{background:var(--primary-hover);border-color:var(--primary-hover)}
+button.d{color:var(--err-text)}
+button.d:hover{background:var(--err-tint)}
+button.sm{min-height:28px;padding:3px 10px;font-size:13px}
+button:disabled{opacity:.45;pointer-events:none}
+button.link{background:none;border:0;padding:0;color:var(--primary-text);font:inherit;cursor:default}
+button.link:hover{text-decoration:underline;text-underline-offset:2px}
+
+/* ---------- ô nhập ---------- */
+input[type=text],input[type=password],input[type=number],input[type=search],input[type=tel],select,textarea{min-height:34px;padding:6px 11px;
+  border:1px solid var(--field-line);background:var(--field);color:var(--t1);font:inherit;transition:border-color .12s,box-shadow .12s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-tint)}
+select{appearance:none;padding-right:30px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' fill='none' stroke='%2366736d' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+select option{background:var(--raised);color:var(--t1)}
+textarea{width:100%;resize:vertical;min-height:84px;line-height:20px}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--primary);flex:none;margin:2px 0 0}
+label.ck{display:flex;gap:10px;align-items:flex-start;padding:9px 0;cursor:default}
+label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
+.list{border:1px solid var(--tile-line);max-height:300px;overflow:auto}
+.list label.ck{padding:8px 12px;border-bottom:1px solid var(--line)}
+.list label.ck:last-child{border-bottom:0}
+.list label.ck:hover{background:var(--row-hover)}
+.field{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:500;color:var(--t2)}
 .field input{width:100%;font-weight:400}
+.form2{display:grid;grid-template-columns:180px minmax(220px,1fr) auto;gap:12px;align-items:end;max-width:680px}
+.apibox{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}
+.apibox .field{min-width:240px}
 .auto-api{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:4px}
-.or{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:12px;margin:16px 0 12px;max-width:640px}
+.or{display:flex;align-items:center;gap:10px;color:var(--t3);font-size:12px;margin:16px 0 12px;max-width:680px}
 .or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
 .howto{margin-top:12px;font-size:13px}
-.howto summary{font-weight:400;color:var(--blue)}
-.howto ol{margin:8px 0 0;padding-left:20px;color:var(--mute);line-height:1.8}
-@media (max-width:600px){.form2{grid-template-columns:1fr}header{flex-wrap:wrap;padding:8px 12px}.status{display:none}main{padding:12px}}
-nav button{white-space:nowrap}
-code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:12.5px}
-nav .n{display:inline-block;min-width:18px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--amber2);color:var(--amber);font-size:12px;font-weight:700}
-.setup{display:grid;gap:2px;margin-top:10px}
-.setup .s{display:flex;gap:12px;align-items:center;padding:10px 12px;border-radius:8px}
-.setup .s.cur{background:var(--blue2)}
-.setup .num{width:24px;height:24px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;border:1.5px solid var(--line);color:var(--mute)}
-.setup .s.ok .num{background:var(--acc);border-color:var(--acc);color:#fff}
-.setup .s.ok .t{color:var(--mute);text-decoration:line-through}
-.setup .t{font-weight:600}.setup small{display:block;color:var(--mute);font-weight:400}
-.sub{font-size:12.5px;font-weight:600;color:var(--mute);margin:12px 0 6px;text-transform:uppercase;letter-spacing:.4px}
+.howto summary{font-weight:400;color:var(--primary-text)}
+.howto ol{margin:8px 0 0;padding-left:20px;color:var(--t2);line-height:1.8}
+.links{display:flex;gap:18px;flex-wrap:wrap;margin-top:12px;font-size:13px}
+
+/* công tắc gạt vuông */
+.sw{position:relative;width:36px;height:20px;flex:none}
+.sw input{opacity:0;width:0;height:0;position:absolute}
+.sw span{position:absolute;inset:0;background:var(--line-strong);cursor:default;transition:background .15s}
+.sw span:before{content:"";position:absolute;width:16px;height:16px;left:2px;top:2px;background:#fff;box-shadow:0 1px 2px #0003;transition:transform .15s}
+.sw input:checked+span{background:var(--primary)}
+.sw input:checked+span:before{transform:translateX(16px)}
+.sw input:focus-visible+span{outline:2px solid var(--primary);outline-offset:2px}
+
+/* ---------- nhãn trạng thái / chip lọc ---------- */
+.tag{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;font-size:12px;line-height:18px;font-weight:500;background:var(--weak);color:var(--t2);white-space:nowrap}
+.tag:is(.ok,.err,.run,.wait)::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.tag.ok{background:var(--ok-tint);color:var(--ok-text)}
+.tag.err{background:var(--err-tint);color:var(--err-text)}
+.tag.run{background:var(--primary-tint);color:var(--primary-text)}
+.tag.wait{background:var(--warn-tint);color:var(--warn-text)}
+.chips{display:flex;gap:0;flex-wrap:wrap;border:1px solid var(--tile-line);background:var(--sunken)}
+.chip{border:0;border-right:1px solid var(--tile-line);background:transparent;padding:6px 14px;cursor:default;font:inherit;font-size:13px;color:var(--t2)}
+.chip:last-child{border-right:0}
+.chip:hover{background:var(--hover);color:var(--t1)}
+.chip.on{background:var(--surface);color:var(--primary-text);font-weight:600;box-shadow:inset 0 -2px 0 var(--primary)}
+.chip.warn{color:var(--warn-text)}
+
+/* ---------- thông báo ---------- */
+.banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;font-size:13.5px;color:var(--t1)}
+.banner::before{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;color:#fff;font-size:11px;font-weight:700;flex:none}
+.banner.err{background:var(--err-tint)}.banner.err::before{content:"!";background:var(--err-base)}
+.banner.info{background:var(--info-tint)}.banner.info::before{content:"i";background:var(--info-text)}
+.banner button.link{font-weight:600}
+.toast{position:fixed;left:50%;bottom:46px;transform:translate(-50%,16px);max-width:min(560px,80vw);padding:10px 16px;background:var(--raised);color:var(--t1);
+  font-size:13px;box-shadow:var(--shadow-float);border-left:3px solid var(--primary);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- bài viết ---------- */
+.post{display:grid;gap:10px}
+.meta{display:flex;gap:10px;align-items:center;color:var(--t3);font-size:13px;flex-wrap:wrap}
+.meta b{color:var(--t1)}
+.media{display:flex;gap:8px;flex-wrap:wrap}
+.media img,.media video{width:132px;height:132px;object-fit:cover;border:1px solid var(--tile-line);background:#000}
+.media .miss{width:132px;height:132px;border:1px dashed var(--err-base);color:var(--err-text);font-size:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:8px}
+.text{white-space:pre-wrap;word-break:break-word;max-height:220px;overflow:auto;padding:10px 12px;background:var(--sunken);border:1px solid var(--line)}
+.jobs{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line)}
+.job{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:13px;padding:8px 0;border-bottom:1px solid var(--line)}
+.job .err{color:var(--err-text);flex-basis:100%;font-size:12.5px}
+.log{font:12.5px/1.7 var(--mono);white-space:pre-wrap}
+.log .error{color:var(--err-text)}
+
+/* ---------- kết nối ---------- */
+.grp{font-size:11px;color:var(--t3);padding:8px 12px 4px;background:var(--sunken);text-transform:uppercase;letter-spacing:.06em;font-weight:500}
+.acc{border:1px solid var(--tile-line);padding:12px 14px;margin-top:12px}
+.acc .head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.step{font-size:13px;color:var(--info-text);margin-top:8px}
+.step.err{color:var(--err-text)}.step.ok{color:var(--ok-text)}
+.pages{font-size:13px;color:var(--t3);margin-top:6px}
+
+/* bắt đầu (4 bước) */
+.setup{display:grid;gap:0;margin-top:10px;border:1px solid var(--line)}
+.setup .s{display:flex;gap:12px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.setup .s:last-child{border-bottom:0}
+.setup .s.cur{background:var(--primary-tint)}
+.setup .num{width:24px;height:24px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:700;border:1.5px solid var(--line-strong);color:var(--t3)}
+.setup .s.ok .num{background:var(--primary);border-color:var(--primary);color:#fff}
+.setup .s.ok .t{color:var(--t3);text-decoration:line-through}
+.setup .t{font-weight:600}.setup small{display:block;color:var(--t3);font-weight:400}
 .flash{animation:flash 1.2s}
-@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--acc)}100%{box-shadow:0 0 0 0 transparent}}
-@media (prefers-reduced-motion:reduce){.flash{animation:none}}
-.apibox{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}
-.apibox .field{min-width:220px}
-.links{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:13px}
-button.link{background:none;border:0;padding:0;color:var(--blue);font:inherit;cursor:pointer;text-decoration:underline}
-:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@keyframes flash{0%,40%{box-shadow:0 0 0 3px var(--primary)}100%{box-shadow:0 0 0 0 transparent}}
+@media (prefers-reduced-motion:reduce){.flash{animation:none}.toast{transition:none}}
+
+/* ---------- trang chủ ---------- */
+.hero{display:flex;gap:14px;align-items:flex-start;border-left:3px solid var(--line-strong)}
+.hero-ic{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;flex:none;background:var(--t3);color:#fff;font-weight:700;font-size:15px;margin-top:1px}
+.hero-ic.ok{background:var(--ok-base)}.hero-ic.bad{background:var(--err-base)}
+.hero h2{font-size:17px;margin:0 0 2px}
+.hero.ok{border-left-color:var(--ok-base)}.hero.bad{border-left-color:var(--err-base)}
+.hero .banner{margin:10px 0 0}
+.tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:12px}
+.tile{display:flex;flex-direction:column-reverse;justify-content:flex-end;gap:4px;padding:12px 16px 14px;background:var(--tile);border:1px solid var(--tile-line);
+  text-align:left;font:inherit;color:var(--t1);cursor:default;transition:background .12s,border-color .12s}
+.tile:hover{background:var(--row-hover);border-color:var(--line-strong)}
+.tile b{font-size:26px;line-height:32px;font-weight:550;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.tile span{font-size:11px;line-height:16px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--t3);white-space:nowrap}
+.tile.warn b{color:var(--warn-text)}.tile.bad b{color:var(--err-text)}.tile.good b{color:var(--ok-text)}.tile.zero b{color:var(--t3)}
+.cols{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;align-items:start}
+.cols .card{margin-bottom:0}
+.mini{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.mini:first-child{border-top:0}
+.mini .th{width:56px;height:56px;object-fit:cover;flex:none;background:var(--sunken);border:1px solid var(--tile-line);display:flex;align-items:center;justify-content:center;color:var(--t3);font-size:11px}
+.mini .tx{flex:1;min-width:0}
+.mini .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini .tx small{color:var(--t3)}
+.ctl{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.ctl:first-child{border-top:0}
+.ctl .tx{flex:1;min-width:0}.ctl small{display:block;color:var(--t3);font-size:12.5px}
 </style>
 </head>
 <body>
-<header>
-  <h1>tele<span>to</span>fb</h1>
-  <nav>
-    <button data-tab="posts" class="on">Bài viết<span class="n" id="nPending" hidden></span></button>
-    <button data-tab="connect">Kết nối</button>
-    <button data-tab="settings">Cài đặt</button>
-    <button data-tab="logs">Nhật ký</button>
+<div class="app">
+  <nav class="side" aria-label="Menu chính">
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="24" height="24" fill="var(--primary)"/><path d="M5 11.5 19 5.5l-3 13-4.5-4-2.5 2.5.5-4z" fill="#fff"/></svg>
+      <span>teletofb</span><small id="appVer"></small></div>
+    <p class="nav-sec">Làm việc</p>
+    <button class="nav-item on" data-tab="home" title="Trang chủ"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span class="label">Trang chủ</span></button>
+    <button class="nav-item" data-tab="posts" title="Bài viết"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M8 9h8M8 13h8M8 17h5"/></svg><span class="label">Bài viết</span><span class="badge" id="nPending" hidden></span></button>
+    <p class="nav-sec">Hệ thống</p>
+    <button class="nav-item" data-tab="connect" title="Kết nối"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5 14.5 9.5"/><path d="M11 6.5 13 4.5a4 4 0 0 1 5.6 5.6L16.5 12M13 17.5 11 19.5a4 4 0 0 1-5.6-5.6L7.5 12"/></svg><span class="label">Kết nối</span></button>
+    <button class="nav-item" data-tab="settings" title="Cài đặt"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span class="label">Cài đặt</span></button>
+    <button class="nav-item" data-tab="logs" title="Nhật ký"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3 3V20.5H6z"/><path d="M9 10h6M9 14h6M9 18h4"/></svg><span class="label">Nhật ký</span></button>
+    <div class="nav-foot">Telegram → Fanpage Facebook.<br>Đóng cửa sổ: tool vẫn chạy ở khay.</div>
   </nav>
-  <div class="grow"></div>
-  <div class="status"><span class="dot" id="dot"></span><span id="pollText">…</span></div>
-</header>
-
+  <div class="content" id="content">
+    <div class="topbar"><div class="crumb"><b id="pageTitle">Trang chủ</b></div><div class="grow"></div><span class="topstat" id="topStat"></span></div>
 <main>
   <div id="banners"></div>
 
-  <section id="tab-posts">
+  <section id="tab-home">
+    <div class="setupHost"></div>
+    <div class="card hero" id="homeHealth"></div>
+    <div class="tiles" id="homeTiles"></div>
+    <div class="cols" style="margin-bottom:14px">
+      <div class="card"><div class="head-row"><h2>Bài chờ duyệt</h2><button class="link" data-posts="pending">Xem tất cả</button></div><div id="homePending"></div></div>
+      <div class="card"><h2>Điều khiển nhanh</h2><div id="homeCtl"></div></div>
+    </div>
+    <div class="card"><div class="head-row"><h2>Hoạt động gần đây</h2><button class="link" data-posts="all">Xem tất cả bài</button></div><div id="homeRecent"></div></div>
+    <div class="card"><h2>Lối tắt</h2><div class="links" id="homeLinks" style="margin-top:6px"></div></div>
+  </section>
+
+  <section id="tab-posts" hidden>
     <div class="setupHost"></div>
     <div class="row" style="margin-bottom:12px">
       <div class="chips" id="filters"></div>
@@ -206,19 +349,48 @@ button.link{background:none;border:0;padding:0;color:var(--blue);font:inherit;cu
       <p class="hint" style="margin:10px 0 0">Mọi thay đổi ở đây được lưu ngay.</p>
     </div>
 
+    <div class="card">
+      <h2>Chạy nền</h2>
+      <label class="ck"><input type="checkbox" id="close_to_tray"><div>Đóng cửa sổ vẫn chạy nền<small>Bấm ✕ chỉ ẩn cửa sổ xuống khay (góc phải thanh taskbar) — tool vẫn nhận và đăng bài. Muốn tắt hẳn: chuột phải biểu tượng teletofb › Thoát hẳn.</small></div></label>
+      <label class="ck"><input type="checkbox" id="autostart"><div>Tự chạy khi bật máy<small>Mở máy là teletofb chạy ngầm ở khay, không cần bấm gì. Máy phải bật và có mạng thì bài mới được đăng.</small></div></label>
+    </div>
+
+    <div class="card">
+      <h2>Cảnh báo qua Telegram</h2>
+      <p class="hint" style="margin-top:0">Tool nhắn cho bạn khi: Facebook hết phiên hoặc bắt xác minh, bot không nhận được bài, bài không chắc đã lên Page, bài lỗi sau khi đã tự thử lại, hàng đăng bị kẹt, ổ đĩa sắp đầy — và nhắn lại khi đã ổn.</p>
+      <div class="row">
+        <select id="alert_chat" style="min-width:260px"></select>
+        <button class="b" id="alertTest">Gửi thử</button>
+      </div>
+      <p class="hint" style="margin:8px 0 0" id="alertHint">Chưa thấy tên bạn trong danh sách? Mở Telegram, nhắn <b>/start</b> cho bot của bạn, chờ vài giây rồi mở lại tab này.</p>
+    </div>
+
   </section>
 
   <section id="tab-logs" hidden>
     <div class="card"><div class="log" id="logs"></div></div>
   </section>
 </main>
+  </div>
+  <div class="statusbar">
+    <span class="sb-item"><span class="dot" id="dot"></span><span id="pollText">…</span></span>
+    <span class="sb-item" id="sbFb"></span>
+    <span class="sb-item" id="sbNext"></span>
+    <span class="sb-item sb-right" id="sbVer">teletofb</span>
+  </div>
+</div>
+<div class="winctl" role="group" aria-label="Cửa sổ">
+  <button type="button" data-win="min" title="Thu nhỏ" aria-label="Thu nhỏ"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
+  <button type="button" data-win="max" title="Phóng to" aria-label="Phóng to"><svg class="i-max" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg><svg class="i-restore" viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x=".5" y="2.5" width="7" height="7"/><path d="M2.5 2.5V.5h7v7h-2"/></svg></button>
+  <button type="button" data-win="close" class="close" title="Đóng — teletofb vẫn chạy ở khay hệ thống" aria-label="Đóng"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="m.5.5 9 9M9.5.5l-9 9"/></svg></button>
+</div>
 <div class="toast" id="toast"></div>
 
 <script>
 const SESSION = "__SESSION__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let S = null, POSTS = [], filter = "pending", lastSig = "", tab = "posts";
+let S = null, POSTS = [], filter = "pending", lastSig = "", tab = "home", HOMEP = [];
 
 function toast(msg, ms=3000){ const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"), ms); }
 async function api(path, body){
@@ -230,9 +402,11 @@ async function api(path, body){
 async function act(fn, ok){ try { const r = await fn(); if(r && r.msg) toast(r.msg); else if(ok) toast(ok); refresh(true); } catch(e){ toast(e.message, 6000); } }
 function fmtTime(ts){ return new Date(ts*1000).toLocaleString("vi-VN",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"}); }
 
+const TITLES = {home:"Trang chủ", posts:"Bài viết", connect:"Kết nối", settings:"Cài đặt", logs:"Nhật ký"};
 function showTab(t, focus){
   tab = t;
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x.dataset.tab===t));
+  $("#pageTitle").textContent = TITLES[t] || ""; $("#content").scrollTop = 0;
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== "tab-" + t);
   if(t === "logs") loadLogs();
   refresh(true).then(() => { if(focus) goTo(focus); });
@@ -242,27 +416,99 @@ function goTo(sel){
   const el = document.querySelector(sel); if(!el) return;
   el.scrollIntoView({block:"center", behavior:"smooth"});
   const card = el.closest(".card, .acc") || el; card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash");
-  if(el.matches("input")) el.focus({preventScroll:true});
+  if(el.matches("input,select,textarea")) el.focus({preventScroll:true});
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+// ---------------- trang chủ ----------------
+function setHTML(el, html){ if(el._html !== html){ el._html = html; el.innerHTML = html; } }
+const pageUrl = pg => pg && pg.profile_id ? `https://www.facebook.com/${encodeURIComponent(pg.profile_id)}` : "";
+async function renderHome(issues){
+  const w = S.worker, c = S.counts, live = S.bots.filter(x => x.enabled);
+  const fbOk = S.accounts.filter(a => a.status === "logged_in").length;
+  const doing = w.post || (w.next_at ? "Lượt đăng tiếp lúc " + fmtTime(w.next_at) : "Không có bài nào đang chờ đăng");
+  const ok = !issues.length && live.length && fbOk;
+  setHTML($("#homeHealth"), `<span class="hero-ic ${ok ? "ok" : issues.length ? "bad" : ""}">${ok ? "✓" : issues.length ? "!" : "–"}</span><div style="flex:1;min-width:0">
+    <h2>${ok ? "Mọi thứ đang chạy" : issues.length ? `Cần bạn xử lý ${issues.length} việc` : !S.bots.length ? "Chưa thiết lập xong" : "Chưa có bot nào đang bật"}</h2>
+    <div class="hint" style="margin:0">${live.length ? "Đang nghe " + live.map(x => "@" + esc(x.username)).join(", ") : "Không bot nào bật"} ·
+      ${fbOk} tài khoản Facebook đăng nhập · ${S.settings.auto_post ? "Tự động đăng: BẬT" : "Tự động đăng: tắt (bài chờ bạn duyệt)"}</div>
+    <div class="hint" style="margin:2px 0 0">${esc(doing)}</div>${issues.join("")}</div>`);
+  $("#homeHealth").className = "card hero " + (ok ? "ok" : issues.length ? "bad" : "");
+  const T = [["pending","Chờ duyệt",c.post_pending||0,"warn"],["check","Cần kiểm tra",c.job_unsure||0,"warn"],
+    ["posting","Đang chờ đăng",(c.job_queued||0)+(c.job_running||0),""],["done","Đã đăng hôm nay",S.done_today||0,"good"],
+    ["failed","Lỗi",c.job_failed||0,"bad"]];
+  setHTML($("#homeTiles"), T.map(([k,l,n,cls]) =>
+    `<button class="tile ${n?cls:"zero"}" data-posts="${k}"><b>${n}</b><span>${l}</span></button>`).join(""));
+  // bài chờ duyệt: 3 bài mới nhất, duyệt ngay tại đây
+  try { HOMEP = (await api("/api/posts?status=pending&limit=3")).posts; } catch(e) {}
+  setHTML($("#homePending"), !HOMEP.length ? `<div class="empty" style="padding:14px">Không có bài nào chờ duyệt 🎉</div>` :
+    HOMEP.map(p => { const m = p.media.find(x => x.url);
+      const th = !m ? `<div class="th">${p.media.length ? "chưa tải" : "chữ"}</div>` : m.kind === "video" ?
+        `<video class="th" src="${m.url}" muted preload="metadata"></video>` : `<img class="th" src="${m.url}" loading="lazy">`;
+      return `<div class="mini">${th}<div class="tx"><div>${esc(p.rendered) || "<i>(không có chữ)</i>"}</div>
+        <small>#${p.id} · ${esc(p.chat_title)} · ${fmtTime(p.date)}${p.media.length ? ` · ${p.media.length} ảnh/video` : ""}</small></div>
+        <button class="b sm p" data-hpost="${p.id}" ${p.targets.length ? "" : "disabled title='Bot của bài này chưa gắn Page'"}>Đăng</button>
+        <button class="b sm d" data-hskip="${p.id}">Bỏ qua</button></div>`; }).join("") +
+    ((c.post_pending||0) > HOMEP.length ? `<div class="hint" style="margin:8px 0 0">Còn ${(c.post_pending||0) - HOMEP.length} bài nữa — <button class="link" data-posts="pending">xem, sửa chữ trước khi đăng</button></div>` : ""));
+  // điều khiển nhanh
+  const ctl = [`<div class="ctl"><div class="tx"><b>Tự động đăng bài mới</b><small>${S.settings.auto_post ? "Bài mới tự lên Page, không cần duyệt" : "Bài mới chờ bạn bấm Đăng"}</small></div>
+      <label class="sw"><input type="checkbox" id="hAuto" ${S.settings.auto_post ? "checked" : ""}><span></span></label></div>`]
+    .concat(S.bots.map(b => `<div class="ctl"><div class="tx"><b>@${esc(b.username)}</b><small style="${b.error ? "color:var(--red)" : ""}">${
+        !b.enabled ? "Đang tắt — không nhận bài" : b.error ? esc(b.error) : (b.status || "Đang nghe") + " · đăng lên " +
+        (S.pages.filter(pg => b.page_ids.includes(pg.id)).map(pg => esc(pg.name)).join(", ") || "<span style='color:var(--red)'>chưa chọn Page</span>")}</small></div>
+      <label class="sw" title="Bật / tắt nhận bài"><input type="checkbox" data-hbot="${b.id}" ${b.enabled ? "checked" : ""}><span></span></label></div>`));
+  if(!S.settings.alert_chat && S.bots.length) ctl.push(`<div class="ctl"><div class="tx"><b>Cảnh báo qua Telegram: chưa bật</b><small>Nhận tin khi Facebook hết phiên, bài lỗi…</small></div>
+      <button class="b sm" data-settings="#alert_chat">Bật</button></div>`);
+  if(!S.autostart) ctl.push(`<div class="ctl"><div class="tx"><b>Tự chạy khi bật máy: tắt</b><small>Mở máy là tool tự chạy ngầm</small></div>
+      <button class="b sm" data-settings="#autostart">Bật</button></div>`);
+  setHTML($("#homeCtl"), ctl.join(""));
+  // hoạt động gần đây
+  const R = {done:["Đã đăng","ok"],failed:["Lỗi","err"],unsure:["Cần kiểm tra","wait"],running:["Đang đăng","run"]};
+  setHTML($("#homeRecent"), !S.recent.length ? `<div class="empty" style="padding:14px">Chưa đăng bài nào.</div>` :
+    S.recent.map(j => { const [l, cl] = R[j.status] || [j.status, ""];
+      return `<div class="mini"><span class="tag ${cl}">${l}</span><div class="tx"><div>${esc(j.text) || "<i>(không có chữ)</i>"}</div>
+        <small>#${j.post_id} → ${esc(j.page_name)} · ${fmtTime(j.updated_at)}</small></div>
+        ${j.url ? `<a href="${esc(j.url)}" target="_blank">Xem bài</a>` : j.status === "unsure" ? `<button class="b sm" data-posts="check">Xác nhận</button>` :
+          j.status === "failed" ? `<button class="b sm" data-posts="failed">Xem lỗi</button>` : ""}</div>`; }).join(""));
+  // lối tắt
+  setHTML($("#homeLinks"), S.pages.map(pg => pageUrl(pg) ? `<a href="${esc(pageUrl(pg))}" target="_blank">Mở Page ${esc(pg.name)}</a>` : "").join("") +
+    `<button class="link" data-tabgo="connect">Kết nối Facebook / bot</button><button class="link" data-tabgo="settings">Cài đặt</button>
+     <button class="link" data-tabgo="logs">Nhật ký</button>`);
+}
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-posts],[data-tabgo],[data-settings],[data-hpost],[data-hskip]"); if(!t) return;
+  if(t.dataset.posts){ filter = t.dataset.posts; lastSig = ""; showTab("posts"); }
+  else if(t.dataset.tabgo) showTab(t.dataset.tabgo);
+  else if(t.dataset.settings) showTab("settings", t.dataset.settings);
+  else if(t.dataset.hpost) act(()=>api(`/api/posts/${t.dataset.hpost}/approve`, {}), "Đã đưa vào hàng đăng");
+  else if(t.dataset.hskip) act(()=>api(`/api/posts/${t.dataset.hskip}/skip`, {}), "Đã bỏ qua");
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if(t.id === "hAuto") act(()=>api("/api/settings", {auto_post: t.checked}), OPT_MSG.auto_post(t.checked));
+  else if(t.dataset && t.dataset.hbot){ const b = S.bots.find(y => y.id === +t.dataset.hbot);
+    act(()=>api(`/api/bots/${b.id}/update`, {enabled: t.checked}), t.checked ? `Đã bật @${b.username}` : `Đã tắt @${b.username}`); }
+});
 
 // ---------------- bài viết ----------------
 function postState(p){
   const real = (p.jobs||[]).filter(j => !j.dry && j.status !== "cancelled");
   if(p.status === "collecting") return "collecting";
   if(p.status === "skipped") return "skipped";
+  if(real.some(j => j.status === "unsure")) return "check";
   if(real.some(j => j.status === "running" || j.status === "queued")) return "posting";
   if(real.some(j => j.status === "failed")) return "failed";
   if(real.length && real.every(j => j.status === "done")) return "done";
   return "pending";
 }
-const FILTERS = [["pending","Chờ duyệt"],["posting","Đang đăng"],["done","Đã đăng"],["failed","Lỗi"],["skipped","Bỏ qua"],["all","Tất cả"]];
-const JOB = {queued:["Chờ đăng","wait"],running:["Đang đăng","run"],done:["Đã đăng","ok"],failed:["Lỗi","err"],dry_ok:["Thử xong (chưa đăng)","ok"],cancelled:["Đã huỷ",""]};
+const FILTERS = [["check","Cần kiểm tra"],["pending","Chờ duyệt"],["posting","Đang đăng"],["done","Đã đăng"],["failed","Lỗi"],["skipped","Bỏ qua"],["all","Tất cả"]];
+const JOB = {unsure:["Chưa rõ đã lên chưa","wait"],queued:["Chờ đăng","wait"],running:["Đang đăng","run"],done:["Đã đăng","ok"],failed:["Lỗi","err"],dry_ok:["Thử xong (chưa đăng)","ok"],cancelled:["Đã huỷ",""]};
 
 function renderFilters(){
   const n = {}; POSTS.forEach(p => { const s = postState(p); n[s]=(n[s]||0)+1; });
   $("#filters").innerHTML = FILTERS.map(([k,l]) =>
-    `<button class="chip ${filter===k?"on":""}" data-f="${k}">${l}${k!=="all"&&n[k]?` · ${n[k]}`:""}</button>`).join("");
+    (k!=="check" || n[k] || filter===k) ?
+    `<button class="chip ${filter===k?"on":""} ${k==="check"?"warn":""}" data-f="${k}">${l}${k!=="all"&&n[k]?` · ${n[k]}`:""}</button>` : "").join("");
   $("#filters").querySelectorAll("button").forEach(b => b.onclick = () => { filter=b.dataset.f; lastSig=""; renderPosts(true); });
 }
 
@@ -287,10 +533,17 @@ function renderPosts(force){
     const prev = st==="pending" ? POSTS.find(q => q.id < p.id && q.chat_id === p.chat_id &&
       (q.bot_id||0) === (p.bot_id||0) && postState(q) === "pending") : null;
     const jobs = (p.jobs||[]).filter(j => j.status!=="cancelled" || st!=="skipped").map(j => {
-      const [l,c] = JOB[j.status]||[j.status,""];
+      let [l,c] = JOB[j.status]||[j.status,""];
+      if(j.status==="queued" && j.retry_at > S.now) l = "Chờ thử lại " + fmtTime(j.retry_at).split(" ")[0];
+      const pg = S.pages.find(x => x.id === j.page_id);
+      const pgUrl = pg && pg.profile_id ? `https://www.facebook.com/${encodeURIComponent(pg.profile_id)}` : "";
       return `<div class="job"><span class="tag ${c}">${l}</span><b>${esc(j.page_name)}</b>${j.dry?` <span class="tag">thử</span>`:""}
         ${j.url?`<a href="${esc(j.url)}" target="_blank">Xem bài</a>`:""}
         ${j.shot?`<a href="/shot/${esc(j.shot.split(/[\\/]/).pop())}" target="_blank">Ảnh chụp</a>`:""}
+        ${j.status==="unsure"?`${pgUrl?`<a href="${esc(pgUrl)}" target="_blank">Mở Page kiểm tra</a>`:""}
+          <button class="b sm p" data-posted="${j.id}">Đã lên rồi</button>
+          <button class="b sm" data-retry="${j.id}" data-unsure="1">Chưa lên — đăng lại</button>`:""}
+        ${j.status==="queued"&&j.retry_at>S.now?`<button class="b sm" data-retry="${j.id}">Thử ngay</button>`:""}
         ${j.status==="failed"||j.status==="cancelled"?`<button class="b sm" data-retry="${j.id}" data-err="${esc(j.error||"")}">Thử lại</button>`:""}
         ${j.status==="queued"?`<button class="b sm" data-cancel="${j.id}">Huỷ</button>`:""}
         ${j.error?`<div class="err">${esc(j.error)}</div>`:""}</div>`;
@@ -331,14 +584,19 @@ function renderPosts(force){
   box.querySelectorAll("[data-unskip]").forEach(b => b.onclick = () => act(()=>api(`/api/posts/${b.dataset.unskip}/unskip`, {})));
   box.querySelectorAll("[data-retry]").forEach(b => b.onclick = () => {
     // lỗi xảy ra SAU khi đã bấm Đăng (hoặc tool tắt giữa chừng): bài có thể đã lên -> hỏi trước, tránh đăng trùng
+    if(b.dataset.unsure && !confirm("Bạn đã mở Page và chắc chắn bài CHƯA lên?\nĐăng lại khi bài đã lên sẽ thành 2 bài trùng.")) return;
     if(/kiểm tra Page/i.test(b.dataset.err||"") &&
        !confirm("Bài này có thể ĐÃ lên Page (lỗi xảy ra sau khi bấm Đăng).\nBạn đã kiểm tra Page và chắc chắn bài chưa lên?")) return;
     act(()=>api(`/api/jobs/${b.dataset.retry}/retry`, {}), "Đã đưa lại vào hàng đăng"); });
   box.querySelectorAll("[data-cancel]").forEach(b => b.onclick = () => act(()=>api(`/api/jobs/${b.dataset.cancel}/cancel`, {})));
+  box.querySelectorAll("[data-posted]").forEach(b => b.onclick = () => {
+    const url = prompt("Dán link bài trên Facebook (không bắt buộc — để trống cũng được):", "");
+    if(url === null) return;
+    act(()=>api(`/api/jobs/${b.dataset.posted}/posted`, {url: url.trim()}), "Đã ghi: bài đã lên Page"); });
 }
 
 // ---------------- tài khoản ----------------
-const ACC_ST = {new:["Chưa đăng nhập","wait"], logged_in:["Đã đăng nhập","ok"], expired:["Hết phiên — đăng nhập lại","err"]};
+const ACC_ST = {new:["Chưa đăng nhập","wait"], logged_in:["Đã đăng nhập","ok"], expired:["Hết phiên — đăng nhập lại","err"], checkpoint:["Facebook bắt xác minh","err"]};
 function accCard(a){
   const [sl, sc] = ACC_ST[a.status] || [a.status, ""];
   const lg = a.login;
@@ -396,10 +654,21 @@ let optsDrawn = false;
 function renderSettings(){
   const s = S.settings;
   if(!optsDrawn){
-    ["auto_post","strip_links","show_browser","skip_old","video_as_reel"].forEach(k => $("#"+k).checked = !!s[k]);
+    ["auto_post","strip_links","show_browser","skip_old","video_as_reel","close_to_tray"].forEach(k => $("#"+k).checked = !!s[k]);
     $("#interval_min").value = s.interval_min; $("#merge_sec").value = s.merge_sec; $("#template").value = s.template;
     optsDrawn = true;
   }
+  $("#autostart").checked = !!S.autostart;
+  // chat riêng (private) mà các bot đã nhận tin -> nơi nhận cảnh báo
+  const opts = [["", "Không gửi cảnh báo"]];
+  S.bots.forEach(b => b.chats.filter(c => c.type === "private").forEach(c =>
+    opts.push([`${b.id}:${c.id}`, `${c.title || c.id} — qua @${b.username}`])));
+  if(s.alert_chat && !opts.some(o => o[0] === s.alert_chat)) opts.push([s.alert_chat, "Chat đã chọn trước đây"]);
+  const html = opts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join("");
+  const sel = $("#alert_chat");
+  if(sel._html !== html && document.activeElement !== sel){ sel._html = html; sel.innerHTML = html; }
+  if(document.activeElement !== sel) sel.value = s.alert_chat || "";
+  $("#alertTest").disabled = !s.alert_chat;
 }
 
 // ---------------- API ID / Hash: số điện thoại -> mã -> xong ----------------
@@ -577,7 +846,13 @@ $("#token").onkeydown = e => { if(e.key === "Enter") $("#addBot").click(); };
 // mỗi ô cài đặt tự lưu ngay khi đổi (trước: phải bấm "Lưu cài đặt" -> tick xong tưởng đã bật mà chưa lưu)
 const OPT_MSG = {auto_post: v => v ? "Đã bật tự động đăng bài mới" : "Đã tắt tự động đăng — bài mới chờ duyệt",
   strip_links: () => "Đã lưu", show_browser: () => "Đã lưu", skip_old: () => "Đã lưu",
-  video_as_reel: v => v ? "Bài có video sẽ đăng thành Reel" : "Bài có video sẽ đăng như bài viết thường"};
+  video_as_reel: v => v ? "Bài có video sẽ đăng thành Reel" : "Bài có video sẽ đăng như bài viết thường",
+  close_to_tray: v => v ? "Đóng cửa sổ: tool vẫn chạy nền ở khay" : "Đóng cửa sổ: tắt hẳn tool"};
+$("#autostart").onchange = e => act(()=>api("/api/autostart", {on: e.target.checked}),
+  e.target.checked ? "Đã bật tự chạy khi bật máy" : "Đã tắt tự chạy khi bật máy");
+$("#alert_chat").onchange = e => act(()=>api("/api/settings", {alert_chat: e.target.value}),
+  e.target.value ? "Đã chọn nơi nhận cảnh báo — bấm Gửi thử" : "Đã tắt cảnh báo Telegram");
+$("#alertTest").onclick = () => act(()=>api("/api/alert/test", {}), "Đã gửi — kiểm tra Telegram");
 Object.keys(OPT_MSG).forEach(k => $("#"+k).onchange = e =>
   act(()=>api("/api/settings", {[k]: e.target.checked}), OPT_MSG[k](e.target.checked)));
 ["interval_min","merge_sec"].forEach(k => $("#"+k).onchange = e =>
@@ -615,6 +890,8 @@ function renderSetup(){
         ${!ok?`<button class="b sm ${cur?"p":""}" data-go="${go}">${cur?"Làm bước này":"Mở"}</button>`:""}</div>`; }).join("")}</div></div>`;
   document.querySelectorAll(".setupHost").forEach(h => { if(h._html !== html){ h._html = html; h.innerHTML = html; } });
 }
+document.addEventListener("click", e => { if(!e.target.closest("[data-check]")) return;
+  filter = "check"; lastSig = ""; showTab("posts"); });
 // nút "đi tới" trong banner / các bước: chuyển sang tab Kết nối và cuộn tới đúng chỗ
 document.addEventListener("click", e => { const g = e.target.closest("[data-go]"); if(!g) return;
   if(tab !== "connect") showTab("connect", g.dataset.go); else goTo(g.dataset.go); });
@@ -632,14 +909,23 @@ async function refresh(force){
     $("#pollText").textContent = status;
     let pt = w.post || (w.next_at ? "Lượt đăng tiếp lúc " + fmtTime(w.next_at) : "");
     $("#postingText").textContent = pt;
+    $("#topStat").textContent = w.post || "";
+    const nFb = S.accounts.filter(a => a.status === "logged_in").length;
+    $("#sbFb").innerHTML = `<span class="dot ${S.accounts.some(a => ["expired","checkpoint"].includes(a.status)) ? "err" : nFb ? "ok" : ""}"></span>Facebook: <b>${nFb}</b> tài khoản đăng nhập · <b>${S.pages.length}</b> Page`;
+    $("#sbNext").textContent = w.post ? "Đang đăng" : w.next_at ? "Lượt đăng tiếp " + fmtTime(w.next_at) : "Hàng đăng trống";
+    if(S.version){ $("#sbVer").textContent = "teletofb " + S.version; $("#appVer").textContent = S.version; }
     const b = [];
     if(e.state === "installing" || (!e.installed && e.state !== "error")) b.push(`<div class="banner info">Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…</div>`);
     if(e.state === "error") b.push(`<div class="banner err">Không tải được nhân trình duyệt: ${esc(e.error)}</div>`);
     S.bots.filter(x => x.error).forEach(x => b.push(`<div class="banner err">Bot @${esc(x.username)}: ${esc(x.error)}</div>`));
-    S.accounts.filter(a => a.status === "expired").forEach(a => b.push(`<div class="banner err">Facebook <b>${esc(a.name)}</b> hết phiên — bài lên các Page của tài khoản này sẽ lỗi. <button class="link" data-go="#cardFb">Đăng nhập lại</button></div>`));
+    S.accounts.filter(a => a.status === "expired").forEach(a => b.push(`<div class="banner err">Facebook <b>${esc(a.name)}</b> hết phiên — bài lên các Page của tài khoản này đang tạm dừng, đăng nhập lại là tự đăng tiếp. <button class="link" data-go="#cardFb">Đăng nhập lại</button></div>`));
     if(setupDone() && S.bots.some(x => x.enabled && !x.page_ids.length)) b.push(`<div class="banner info">Có bot chưa chọn Page — bài của bot đó sẽ không được đăng. <button class="link" data-go="#botAccs">Chọn Page</button></div>`);
+    S.accounts.filter(a => a.status === "checkpoint").forEach(a => b.push(`<div class="banner err">Facebook bắt <b>${esc(a.name)}</b> xác minh tài khoản — bài của tài khoản này đang tạm dừng. Mở trình duyệt của tài khoản, làm theo hướng dẫn của Facebook rồi bấm Đăng nhập lại. <button class="link" data-go="#cardFb">Mở tab Kết nối</button></div>`));
+    const nCheck = S.counts.job_unsure || 0;
+    if(nCheck) b.push(`<div class="banner info">${nCheck} bài chưa rõ đã lên Page chưa — tool không tự đăng lại để tránh trùng. <button class="link" data-check="1">Xem và xác nhận</button></div>`);
     if(w.post_error) b.push(`<div class="banner err">Lần đăng gần nhất lỗi — ${esc(w.post_error)}</div>`);
-    $("#banners").innerHTML = b.join("");
+    setHTML($("#banners"), tab === "home" ? "" : b.join(""));
+    if(tab === "home") await renderHome(b);
     renderSetup();
     const np = (S.counts.post_pending || 0);
     $("#nPending").hidden = !np; $("#nPending").textContent = np;
@@ -654,6 +940,24 @@ async function refresh(force){
   } catch(err) { $("#pollText").textContent = "Mất kết nối với teletofb"; $("#dot").className = "dot err"; }
 }
 refresh(true); setInterval(refresh, 2500);
+
+// App máy tính không thanh tiêu đề Windows (như dytool): 3 nút cửa sổ + màu nền cửa sổ theo nền trang.
+// pywebview gắn window.pywebview.api sau khi trang tải -> sự kiện pywebviewready. Mở bằng trình duyệt thường: không có gì.
+(() => {
+  const html = document.documentElement, api = () => window.pywebview && window.pywebview.api;
+  const setMax = st => { if(!st) return; html.classList.toggle("win-max", !!st.max);
+    const b = document.querySelector('[data-win="max"]'); if(b){ const t = st.max ? "Thu về" : "Phóng to"; b.title = t; b.setAttribute("aria-label", t); } };
+  const syncBg = () => { const a = api(); if(a && a.bg) requestAnimationFrame(() => a.bg(getComputedStyle(html).getPropertyValue("--canvas").trim())); };
+  const ready = () => { const a = api(); if(!a || !a.win) return; html.classList.add("in-app"); a.state().then(setMax); syncBg(); };
+  window.addEventListener("pywebviewready", ready); ready();
+  document.addEventListener("click", e => { const b = e.target.closest("[data-win]"); if(!b) return;
+    const a = api(); if(a && a.win) a.win(b.dataset.win).then(setMax); b.blur(); });
+  // nhấp đúp thanh trên = phóng to / thu về như thanh tiêu đề Windows
+  document.querySelector(".topbar").addEventListener("dblclick", e => { if(e.target.closest("button,a")) return;
+    const a = api(); if(a && a.win) a.win("max").then(setMax); });
+  addEventListener("resize", () => { const a = api(); if(a && a.state) a.state().then(setMax); });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncBg);
+})();
 </script>
 </body>
 </html>

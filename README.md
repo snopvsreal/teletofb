@@ -17,7 +17,7 @@ dấu vân tay cố định + cookie + proxy tuỳ chọn). Tool chạy độc l
 
 ## Dùng
 
-Lần đầu mở, tab **Bài viết** hiện danh sách **Bắt đầu** (4 bước, bấm *Làm bước này* là tới đúng chỗ):
+Lần đầu mở, **Trang chủ** hiện danh sách **Bắt đầu** (4 bước, bấm *Làm bước này* là tới đúng chỗ):
 
 1. **Kết nối › Facebook**: bấm thêm tài khoản → tự đăng nhập Facebook trong cửa sổ ShardX (tool không đọc mật
    khẩu) → tool tự tìm các Fanpage bạn quản lý rồi đóng cửa sổ.
@@ -29,6 +29,10 @@ Lần đầu mở, tab **Bài viết** hiện danh sách **Bắt đầu** (4 bư
 
 Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm link), ❌ lỗi.
 
+**Trang chủ** gom việc hay dùng: tình trạng chung (việc cần xử lý kèm nút sửa), số bài chờ duyệt / cần kiểm tra /
+đang chờ đăng / đã đăng hôm nay / lỗi (bấm để mở đúng danh sách), 3 bài chờ duyệt mới nhất với nút *Đăng* / *Bỏ qua*,
+công tắc *Tự động đăng* và bật / tắt từng bot, hoạt động gần đây kèm link bài, lối tắt mở Page.
+
 ### Cài đặt đáng chú ý
 
 - **Gộp tin liên tiếp**: các tin của cùng người gửi trong N giây (mặc định 60) thành 1 bài — ảnh 1 tin, chữ 1 tin
@@ -39,6 +43,12 @@ Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm 
   (không mở trình duyệt). Phiên được nhớ: lần sau *Lấy lại mã* không cần nhập mã. Có mã xong, các bài đang kẹt vì
   video lớn tự tải lại (và tự vào hàng đăng nếu bật Tự động đăng). Dự phòng: mở my.telegram.org trong trình duyệt,
   hoặc nhập tay.
+- **Chạy nền** (Cài đặt): đóng cửa sổ chỉ thu teletofb xuống khay (góc phải taskbar), tool vẫn nhận / đăng bài;
+  tắt hẳn: chuột phải biểu tượng › *Thoát hẳn*. *Tự chạy khi bật máy*: thêm `teletofb.vbs` vào thư mục Startup
+  của Windows (bỏ tick là xoá).
+- **Cảnh báo qua Telegram** (Cài đặt): nhắn `/start` cho bot từ Telegram của bạn rồi chọn chat đó. Tool báo khi
+  Facebook hết phiên / bắt xác minh, bot không nhận bài > 5 phút, bài không chắc đã lên, bài lỗi sau khi tự thử lại,
+  hàng đăng kẹt, ổ đĩa còn < 1 GB — và báo lại khi đã ổn. Mỗi chuyện chỉ báo 1 lần.
 
 ## Cách hoạt động
 
@@ -49,6 +59,12 @@ Fanpage ◄── Business Suite › Tạo bài viết / Tạo thước phim ◄
 ```
 
 - Mỗi bài × mỗi Page = 1 việc đăng; không tự đăng 1 bài 2 lần lên cùng Page.
+- Lỗi **trước** khi bấm Đăng (mạng, trang chậm, nút chưa hiện): tự thử lại sau 1, 5, 15 phút rồi mới báo lỗi.
+- Lỗi **sau** khi bấm Đăng, hoặc tool tắt giữa lúc đăng: bài thành *Cần kiểm tra* — tool tự dò bài trên Page
+  15 phút (thấy là chuyển *Đã đăng*), không bao giờ tự đăng lại; không thấy thì bạn bấm *Đã lên rồi* hoặc
+  *Chưa lên — đăng lại*.
+- Facebook hết phiên / bắt xác minh: bài của tài khoản đó **tạm dừng** (vẫn giữ trong hàng), đăng nhập lại là đăng
+  tiếp.
 - Đăng lần lượt, nghỉ giữa 2 lượt (mặc định 5 phút).
 - An toàn: dừng nếu Business Suite chuyển sang Page khác / ô *Đăng lên* không đúng tên Page.
 - Ảnh chụp mỗi lượt đăng: `data/logs/`. Link bài video được tìm lại vài phút sau (Facebook xử lý video nền).
@@ -62,7 +78,8 @@ Fanpage ◄── Business Suite › Tạo bài viết / Tạo thước phim ◄
 | `teletofb/tg.py` | Bot API: nhận tin, tải file, trả lời |
 | `teletofb/bigfile.py` | Tải file > 20 MB qua MTProto (pyrofork) bằng token bot |
 | `teletofb/tgapi.py` | Lấy API ID / Hash từ my.telegram.org (HTTP: số điện thoại + mã; dự phòng: trình duyệt) |
-| `teletofb/worker.py` | Các luồng chạy nền (bot, đăng bài, thông báo) |
+| `teletofb/worker.py` | Các luồng chạy nền (bot, đăng bài, thông báo, cảnh báo) |
+| `teletofb/desktop.py` | Biểu tượng khay hệ thống, tự chạy khi bật máy |
 | `teletofb/store.py` | SQLite |
 | `teletofb/web.py`, `static/index.html` | Giao diện |
 | `installer/` | Tạo `teletofb-setup.exe` (IExpress có sẵn trong Windows) |

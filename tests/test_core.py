@@ -205,7 +205,7 @@ def test_safety_fixes():
         st.c.close()
         st = Store(db)
         got = {j["dry"]: j for j in st.q("SELECT * FROM jobs WHERE post_id=?", (pid,))}
-        assert got[0]["status"] == "failed" and "Kiểm tra Page" in got[0]["error"] and got[1]["status"] == "queued"
+        assert got[0]["status"] == "unsure" and "dò bài" in got[0]["error"] and got[1]["status"] == "queued"
         st.c.close()
 
 
@@ -275,6 +275,99 @@ def test_redownload_auto_queue():
         wk.redownload(pid, wait=True)
         assert st.post(pid)["status"] == "queued" and st.next_job()["post_id"] == pid
         st.c.close()
+
+
+def _setup_job(td):
+    st = Store(Path(td) / "t.db")
+    aid = st.add_account("facebook", "FB")
+    st.update_account(aid, status="logged_in")
+    st.set_pages(aid, [{"asset_id": "1", "name": "P1", "profile_id": "p1"}])
+    bid = st.add_bot("1:x", "b", "b", page_ids=[st.pages()[0]["id"]])
+    pid = st.add_message(tg.parse(upd(1, 40, GROUP, text="bài")), bot_id=bid)
+    st.finish_collecting(pid)
+    st.add_jobs(pid, st.pages())
+    wk = worker.Worker(st)
+    wk.notify = lambda p, t: None
+    sent = []
+    wk.send_alert = lambda t: sent.append(t) or True
+    return st, wk, aid, pid, sent
+
+
+def _fail(st, wk, err):
+    j = st.next_job()
+    st.update_job(j["id"], status="running")
+    post, page = st.post(j["post_id"]), st.page(j["page_id"])
+    wk._job_failed(st.job(j["id"]), post, page, "Bài", "bài", err)
+    return st.job(j["id"])
+
+
+def test_failure_kinds():
+    """Lỗi trước khi bấm Đăng -> tự thử lại có giới hạn; sau khi bấm -> 'chưa rõ', không bao giờ tự đăng lại."""
+    from teletofb import fb
+    with tempfile.TemporaryDirectory() as td:
+        st, wk, aid, pid, sent = _setup_job(td)
+        wk.stop.set()                       # luồng dò bài thoát ngay trong test
+        j = _fail(st, wk, fb.PostError("mạng chậm"))
+        assert j["status"] == "queued" and j["attempts"] == 1 and j["retry_at"] > 0
+        assert st.next_job() is None        # chưa tới giờ thử lại
+        assert st.held_jobs()["retry_at"] == j["retry_at"]
+        for n in (2, 3, 4):
+            st.update_job(j["id"], retry_at=0)
+            j = _fail(st, wk, fb.PostError("mạng chậm"))
+        assert j["status"] == "failed" and sent        # hết 3 lần -> lỗi + cảnh báo
+        st.add_jobs(pid, st.pages())                   # đăng lại tay -> đếm lại từ đầu
+        assert st.next_job()["attempts"] == 0
+        j = _fail(st, wk, fb.PostError("không thấy xác nhận", kind="unsure"))
+        assert j["status"] == "unsure"
+        assert st.add_jobs(pid, st.pages()) == 0       # chưa rõ -> không cho thêm việc đăng trùng
+        assert st.add_jobs(pid, st.pages(), again=True) == 0
+        st.c.close()
+
+
+def test_session_pauses_account():
+    from teletofb import fb
+    with tempfile.TemporaryDirectory() as td:
+        st, wk, aid, pid, sent = _setup_job(td)
+        j = _fail(st, wk, fb.PostError("bắt xác minh", kind="checkpoint"))
+        assert j["status"] == "queued" and st.account(aid)["status"] == "checkpoint"
+        assert st.next_job() is None and st.held_jobs()["accounts"] == ["FB"]
+        import time
+        wk._check_health()
+        wk._check_health()
+        time.sleep(0.3)                                           # cảnh báo gửi ở luồng nền
+        assert len([t for t in sent if t.startswith("🔒")]) == 1   # không gửi lặp
+        st.update_account(aid, status="logged_in")                # đăng nhập lại -> chạy tiếp
+        assert st.next_job()["id"] == j["id"]
+        wk._check_health()
+        time.sleep(0.3)
+        assert sent[-1].startswith("✅")
+        st.c.close()
+
+
+def test_running_job_becomes_unsure_on_restart():
+    with tempfile.TemporaryDirectory() as td:
+        st, wk, aid, pid, sent = _setup_job(td)
+        jid = st.next_job()["id"]
+        st.update_job(jid, status="running")
+        st.c.close()
+        st2 = Store(Path(td) / "t.db")
+        assert st2.job(jid)["status"] == "unsure"
+        st2.c.close()
+
+
+def test_autostart_file(monkeypatch=None):
+    from teletofb import desktop
+    with tempfile.TemporaryDirectory() as td:
+        old = desktop.STARTUP, desktop.LAUNCHER
+        desktop.STARTUP, desktop.LAUNCHER = Path(td), Path(td) / "teletofb.vbs"
+        try:
+            desktop.set_autostart(True)
+            txt = desktop.LAUNCHER.read_text("utf-16")
+            assert desktop.autostart_enabled() and "-m teletofb --tray" in txt
+            desktop.set_autostart(False)
+            assert not desktop.autostart_enabled()
+        finally:
+            desktop.STARTUP, desktop.LAUNCHER = old
 
 
 if __name__ == "__main__":

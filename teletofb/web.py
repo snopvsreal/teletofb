@@ -9,11 +9,16 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-from . import browsers, tg, worker
+from . import browsers, desktop, tg, worker
 from .store import LOGS, MEDIA, Store
 
 STATIC = Path(__file__).resolve().parent / "static"
 SESSION = secrets.token_hex(16)
+try:                            # phiên bản hiện ở thanh trạng thái (pyproject.toml là nguồn duy nhất)
+    import tomllib
+    VERSION = tomllib.loads((STATIC.parent.parent / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+except (OSError, KeyError, ValueError):
+    VERSION = ""
 
 
 def create(st: Store, wk: worker.Worker) -> FastAPI:
@@ -64,7 +69,9 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         return {"settings": cfg, "accounts": accs, "pages": st.pages(), "bots": bots, "worker": s,
                 "api_login": dict(worker.api_login_state),
                 "engine": {**browsers.engine_state, "installed": browsers.engine_installed()},
-                "counts": st.counts(), "now": int(time.time())}
+                "counts": st.counts(), "now": int(time.time()), "autostart": desktop.autostart_enabled(),
+                "alerts": list(wk._alerts.values()), "recent": st.recent_jobs(6), "version": VERSION,
+                "done_today": st.done_since(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))}
 
     @app.get("/api/posts")
     def get_posts(status: str = "", limit: int = 60):
@@ -168,7 +175,12 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
     async def set_settings(request: Request):
         b = await body(request)
         upd = {}
-        for k in ("auto_post", "strip_links", "show_browser", "skip_old", "video_as_reel"):
+        if "alert_chat" in b:
+            v = str(b["alert_chat"] or "").strip()
+            if v and not re.fullmatch(r"\d+:-?\d+", v):
+                raise HTTPException(400, "Chat nhận cảnh báo không hợp lệ")
+            upd["alert_chat"] = v
+        for k in ("auto_post", "strip_links", "show_browser", "skip_old", "video_as_reel", "close_to_tray"):
             if k in b:
                 upd[k] = bool(b[k])
         for k, lo, hi in (("interval_min", 0.0, 1440.0), ("merge_sec", 0.0, 3600.0)):
@@ -379,11 +391,49 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
     @app.post("/api/jobs/{jid}/retry")
     def retry(jid: int):
         j = st.job(jid)
-        if not j or j["status"] not in ("failed", "cancelled"):
-            raise HTTPException(400, "Chỉ thử lại được việc lỗi / đã huỷ")
-        st.update_job(jid, status="queued", error=None)
+        if not j or j["status"] not in ("failed", "cancelled", "unsure", "queued"):
+            raise HTTPException(400, "Chỉ thử lại được việc lỗi / đã huỷ / chưa rõ")
+        st.update_job(jid, status="queued", error=None, attempts=0, retry_at=0)
         worker._wake.set()
         return {"ok": True}
+
+    @app.post("/api/jobs/{jid}/posted")
+    async def mark_posted(jid: int, request: Request):
+        """Bài 'chưa rõ': người dùng đã thấy bài trên Page -> ghi Đã đăng (kèm link nếu dán)."""
+        j = st.job(jid)
+        if not j or j["status"] not in ("unsure", "failed"):
+            raise HTTPException(400, "Chỉ dùng cho bài chưa rõ / lỗi")
+        url = str((await body(request)).get("url") or "").strip()
+        if url and not re.match(r"https://(www\.|m\.|business\.)?facebook\.com/", url):
+            raise HTTPException(400, "Link phải là link facebook.com")
+        st.update_job(jid, status="done", error=None, url=url or j.get("url"))
+        st.log(f"Bài #{j['post_id']} → {j['page_name']}: bạn xác nhận đã lên Page")
+        return {"ok": True}
+
+    @app.post("/api/alert/test")
+    def alert_test():
+        if not st.get("alert_chat"):
+            raise HTTPException(400, "Chọn chat nhận cảnh báo trước")
+        if not wk.send_alert("🔔 Thử cảnh báo: bạn sẽ nhận tin ở đây khi Facebook hết phiên, bot lỗi, bài không "
+                             "chắc đã lên, hàng đăng bị kẹt hoặc ổ đĩa sắp đầy."):
+            raise HTTPException(400, "Không gửi được — bạn đã nhắn /start cho bot từ Telegram chưa?")
+        return {"ok": True}
+
+    @app.post("/api/autostart")
+    async def autostart(request: Request):
+        try:
+            desktop.set_autostart(bool((await body(request)).get("on")))
+        except OSError as e:
+            raise HTTPException(400, f"Không đặt được tự chạy: {e}") from e
+        return {"ok": True, "on": desktop.autostart_enabled()}
+
+    @app.get("/api/show")
+    def show_window():
+        """Mở app lần 2 khi app đang ẩn ở khay -> hiện cửa sổ đang có (không mở thêm bản thứ 2)."""
+        if desktop.show_hook:
+            desktop.show_hook()
+            return {"shown": True}
+        return {"shown": False}
 
     @app.post("/api/jobs/{jid}/cancel")
     def cancel(jid: int):
@@ -399,6 +449,13 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         if MEDIA.resolve() not in f.parents or not f.is_file():
             raise HTTPException(404)
         return FileResponse(f)
+
+    @app.get("/static/fonts/{name}")
+    def font(name: str):
+        f = (STATIC / "fonts" / name).resolve()
+        if f.parent != (STATIC / "fonts").resolve() or f.suffix != ".woff2" or not f.is_file():
+            raise HTTPException(404)
+        return FileResponse(f, media_type="font/woff2", headers={"Cache-Control": "max-age=31536000"})
 
     @app.get("/shot/{name}")
     def shot(name: str):
