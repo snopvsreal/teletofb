@@ -148,8 +148,11 @@ class Worker:
                     step("Đang tải nhân trình duyệt ShardX (lần đầu ~200 MB)…")
                 browsers.ensure_profile(d, f"teletofb · {acc['kind']} · #{aid}")
                 res = fb.login(d, step)
-                self.st.set_pages(aid, res["pages"])
                 fb_name = res.get("fb_name") or (f"Facebook {res['fb_user']}" if res.get("fb_user") else "")
+                uid = str(res.get("fb_user") or "")
+                me = [{"name": fb_name or acc["name"], "profile_id": uid, "asset_id": uid, "kind": "profile"}] \
+                    if uid.isdecimal() else []      # trang cá nhân của tài khoản cũng là 1 nơi đăng
+                self.st.set_pages(aid, me + res["pages"])
                 self.st.update_account(aid, status="logged_in", name=fb_name or acc["name"],
                                        info={**acc["info"], "fb_user": res.get("fb_user", "")})
                 msg = f"Đã đăng nhập, tìm thấy {len(res['pages'])} Page"
@@ -573,7 +576,12 @@ class Worker:
         try:
             reel = fb.reel_parts(files) if cfg.get("video_as_reel", True) else None
             with self._acc_lock(page["account_id"]):
-                if reel:            # 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
+                if page.get("kind") == "profile":       # trang cá nhân: đăng qua facebook.com (ảnh + video 1 bài)
+                    label += " (trang cá nhân)"
+                    res = fb.publish_profile(acc_dir(page["account_id"]), page["asset_id"], page["name"], text, files,
+                                             LOGS, show_browser=bool(cfg.get("show_browser")),
+                                             dry_run=bool(job["dry"]), on_step=step)
+                elif reel:          # 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
                     label += " (Reel)"
                     res = fb.publish_reel(acc_dir(page["account_id"]), page["asset_id"], page["name"], text,
                                           reel[0], reel[1], LOGS, show_browser=bool(cfg.get("show_browser")),
@@ -671,7 +679,8 @@ class Worker:
                 return
             try:
                 with self._acc_lock(page["account_id"]):
-                    url = fb.find_link(acc_dir(page["account_id"]), page["asset_id"], text, since)
+                    find = fb.find_profile_link if page.get("kind") == "profile" else fb.find_link
+                    url = find(acc_dir(page["account_id"]), page["asset_id"], text, since)
             except Exception as e:      # noqa: BLE001
                 print(f"{label}: tìm link lỗi: {e}", flush=True)
                 url = ""

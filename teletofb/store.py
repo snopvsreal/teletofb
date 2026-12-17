@@ -2,7 +2,8 @@
 
 settings : cài đặt (Page đã chọn, chế độ đăng, bot token nếu dùng bot…)
 accounts : tài khoản Facebook, mỗi tài khoản 1 hồ sơ trình duyệt ShardX (data/accounts/<id>/browser.json)
-fb_pages : Fanpage của tài khoản Facebook (quét sau khi đăng nhập)
+fb_pages : nơi đăng của tài khoản Facebook: Fanpage (quét sau khi đăng nhập, kind='page') + trang cá nhân của chính
+           tài khoản (kind='profile', asset_id = profile_id = mã người dùng c_user)
 bots     : bot Telegram nhận bài + Page gắn với bot; bot_chats = nhóm / kênh bot đang ở
 posts    : bài lấy từ Telegram (album nhiều ảnh = 1 bài). status: collecting -> pending -> queued | skipped
 jobs     : việc đăng 1 bài lên 1 Page. status: queued -> running -> done | failed | dry_ok | unsure (hoặc cancelled)
@@ -136,6 +137,16 @@ class Store:
         if "attempts" not in jcols:     # tự thử lại lỗi tạm thời: số lần đã thử + lúc được chạy lại
             self.c.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER DEFAULT 0")
             self.c.execute("ALTER TABLE jobs ADD COLUMN retry_at INTEGER DEFAULT 0")
+        if "kind" not in {r[1] for r in self.c.execute("PRAGMA table_info(fb_pages)")}:
+            # 'page' = Fanpage (Business Suite) | 'profile' = trang cá nhân của tài khoản (facebook.com)
+            self.c.execute("ALTER TABLE fb_pages ADD COLUMN kind TEXT DEFAULT 'page'")
+        # tài khoản đã đăng nhập từ bản cũ: thêm trang cá nhân làm nơi đăng (không cần quét lại)
+        for a in self.c.execute("SELECT id, name, info FROM accounts WHERE kind='facebook'").fetchall():
+            uid = str((json.loads(a["info"] or "{}") or {}).get("fb_user") or "")
+            if uid.isdecimal() and not self.c.execute("SELECT 1 FROM fb_pages WHERE account_id=? AND kind='profile'",
+                                                      (a["id"],)).fetchone():
+                self.c.execute("INSERT OR IGNORE INTO fb_pages(account_id, name, profile_id, asset_id, kind) "
+                               "VALUES(?,?,?,?,'profile')", (a["id"], a["name"] or f"Facebook {uid}", uid, uid))
         self.c.execute("UPDATE jobs SET status='queued' WHERE status='running' AND dry=1")
         self.c.execute("UPDATE jobs SET status='unsure', error=? WHERE status='running' AND dry=0",
                        ("Tool bị tắt giữa lúc đăng — có thể bài ĐÃ lên Page. Tool sẽ tự dò bài trên Page.",))
@@ -292,23 +303,30 @@ class Store:
 
     # ---------- Fanpage ----------
     def set_pages(self, aid: int, pages: list[dict]) -> None:
-        """Ghi danh sách Page vừa quét (giữ id cũ của Page đã có để lựa chọn không mất)."""
+        """Ghi danh sách nơi đăng vừa quét (giữ id cũ để lựa chọn không mất). Phần tử kind='profile' = trang cá nhân.
+        Quét không ra Fanpage nào (lỗi tạm) -> giữ Fanpage cũ."""
         with self.lock:
             keep = []
             for p in pages:
-                self.c.execute("INSERT INTO fb_pages(account_id, name, profile_id, asset_id) VALUES(?,?,?,?) "
+                kind = p.get("kind") or "page"
+                if kind == "profile":       # mỗi tài khoản 1 trang cá nhân (đổi người dùng -> thay dòng cũ)
+                    self.c.execute("DELETE FROM fb_pages WHERE account_id=? AND kind='profile' AND asset_id<>?",
+                                   (aid, str(p["asset_id"])))
+                self.c.execute("INSERT INTO fb_pages(account_id, name, profile_id, asset_id, kind) VALUES(?,?,?,?,?) "
                                "ON CONFLICT(account_id, asset_id) DO UPDATE SET name=excluded.name, "
-                               "profile_id=excluded.profile_id", (aid, p["name"], p["profile_id"], p["asset_id"]))
-                keep.append(str(p["asset_id"]))
+                               "profile_id=excluded.profile_id, kind=excluded.kind",
+                               (aid, p["name"], p["profile_id"], str(p["asset_id"]), kind))
+                if kind == "page":
+                    keep.append(str(p["asset_id"]))
             if keep:
-                self.c.execute(f"DELETE FROM fb_pages WHERE account_id=? AND asset_id NOT IN "
+                self.c.execute(f"DELETE FROM fb_pages WHERE account_id=? AND kind='page' AND asset_id NOT IN "
                                f"({','.join('?' * len(keep))})", (aid, *keep))
             self.c.commit()
         self._prune_page_ids()
 
     def pages(self) -> list[dict]:
         return self.q("SELECT p.*, a.name AS account_name, a.status AS account_status FROM fb_pages p "
-                      "JOIN accounts a ON a.id=p.account_id ORDER BY a.id, p.id")
+                      "JOIN accounts a ON a.id=p.account_id ORDER BY a.id, p.kind='profile' DESC, p.id")
 
     def page(self, pid: int) -> dict | None:
         return next((p for p in self.pages() if p["id"] == int(pid)), None)

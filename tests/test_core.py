@@ -75,6 +75,41 @@ def test_accounts_pages():
         st.c.close()
 
 
+def test_profile_target():
+    """Trang cá nhân là 1 nơi đăng: đứng đầu danh sách của tài khoản, quét lại không mất, quét lỗi không xoá Fanpage."""
+    import json
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        aid = st.add_account("facebook", "Nguyễn A")
+        me = {"name": "Nguyễn A", "profile_id": "1000", "asset_id": "1000", "kind": "profile"}
+        st.set_pages(aid, [me, {"name": "P", "profile_id": "p", "asset_id": "111"}])
+        assert [(p["name"], p["kind"]) for p in st.pages()] == [("Nguyễn A", "profile"), ("P", "page")]
+        ids = {p["kind"]: p["id"] for p in st.pages()}
+        st.set_pages(aid, [me])                         # quét không ra Fanpage -> giữ Fanpage cũ
+        assert {p["id"] for p in st.pages()} == set(ids.values())
+        st.set_pages(aid, [{**me, "name": "A mới"}])     # đổi tên -> giữ id
+        assert next(p for p in st.pages() if p["kind"] == "profile")["id"] == ids["profile"]
+        st.c.close()
+        # bản cũ: tài khoản đã có fb_user nhưng chưa có dòng trang cá nhân -> mở lại là có
+        st = Store(Path(td) / "t.db")
+        bid = st.add_account("facebook", "B")
+        st.x("UPDATE accounts SET info=? WHERE id=?", (json.dumps({"fb_user": "2000"}), bid))
+        st.c.close()
+        st = Store(Path(td) / "t.db")
+        assert any(p["account_id"] == bid and p["kind"] == "profile" and p["asset_id"] == "2000" for p in st.pages())
+        st.c.close()
+
+
+def test_parse_stories():
+    from teletofb import fb
+    story = {"__typename": "Story", "id": "S1", "post_id": "77", "url": "https://www.facebook.com/u/posts/pfbid0x",
+             "comet_sections": {"content": {"story": {"message": {"text": "Xin chào cả nhà"}}},
+                                "context_layout": {"story": {"creation_time": 1765350000}}}}
+    import json
+    got = fb.parse_stories([json.dumps({"data": {"node": {"timeline": [story]}}})])
+    assert got == [{"post_id": "77", "url": story["url"], "title": "Xin chào cả nhà", "created_at": 1765350000}]
+
+
 def test_bots_route_to_own_pages():
     from teletofb import worker
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

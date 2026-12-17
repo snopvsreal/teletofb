@@ -1,7 +1,7 @@
-# teletofb — Telegram bot → Fanpage Facebook
+# teletofb — Telegram bot → Facebook (trang cá nhân + Fanpage)
 
 Lấy bài (chữ, ảnh, album, video) mà **bot Telegram** của bạn nhận được — trong chat riêng, nhóm hoặc kênh — và đăng
-lên **Fanpage Facebook** bạn chọn. Facebook chạy trong **trình duyệt vân tay ShardX** (mỗi tài khoản 1 hồ sơ riêng:
+lên **trang cá nhân** của tài khoản Facebook và / hoặc các **Fanpage** bạn chọn. Facebook chạy trong **trình duyệt vân tay ShardX** (mỗi tài khoản 1 hồ sơ riêng:
 dấu vân tay cố định + cookie + proxy tuỳ chọn). Tool chạy độc lập: Python riêng (`.venv`), nhân ShardX riêng
 (`data/shardx`), dữ liệu riêng (`data/`).
 
@@ -20,24 +20,27 @@ dấu vân tay cố định + cookie + proxy tuỳ chọn). Tool chạy độc l
 Lần đầu mở, **Trang chủ** hiện danh sách **Bắt đầu** (4 bước, bấm *Làm bước này* là tới đúng chỗ):
 
 1. **Kết nối › Facebook**: bấm thêm tài khoản → tự đăng nhập Facebook trong cửa sổ ShardX (tool không đọc mật
-   khẩu) → tool tự tìm các Fanpage bạn quản lý rồi đóng cửa sổ.
+   khẩu) → tool tự thêm **trang cá nhân** của tài khoản và tìm các Fanpage bạn quản lý rồi đóng cửa sổ.
 2. **Kết nối › Bot Telegram**: dán token bot (từ @BotFather) → Thêm bot (Enter cũng được).
-3. Ngay trong thẻ bot: tick **Page** bài của bot sẽ đăng lên; mục *Nhóm / kênh nguồn* cho lọc nhóm và cho biết bot
+3. Ngay trong thẻ bot: tick **nơi đăng** (trang cá nhân / Page) bài của bot sẽ lên; mục *Nhóm / kênh nguồn* cho lọc nhóm và cho biết bot
    có đọc được mọi tin không (admin / đã tắt privacy).
 4. Thêm bot làm quản trị viên nhóm / kênh nguồn (hoặc nhắn thẳng cho bot). Bài vào **Chờ duyệt** → sửa chữ →
    **Thử (không đăng)** → **Đăng**. Hoặc bật *Tự động đăng bài mới* trong Cài đặt.
 
 Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm link), ❌ lỗi.
 
-**Trang chủ** gom việc hay dùng: tình trạng chung (việc cần xử lý kèm nút sửa), số bài chờ duyệt / cần kiểm tra /
-đang chờ đăng / đã đăng hôm nay / lỗi (bấm để mở đúng danh sách), 3 bài chờ duyệt mới nhất với nút *Đăng* / *Bỏ qua*,
-công tắc *Tự động đăng* và bật / tắt từng bot, hoạt động gần đây kèm link bài, lối tắt mở Page.
+**Hôm nay** (giao diện giống dytool): lời chào + số bài chờ duyệt, khối *Cần bạn xử lý* (mỗi việc kèm nút sửa), dải
+số liệu chờ duyệt / cần kiểm tra / đang chờ đăng / đã đăng hôm nay / lỗi (bấm để mở đúng danh sách), lưới bài chờ
+duyệt có ảnh với nút *Đăng* / *Bỏ qua*, dòng thời gian hoạt động gần đây kèm link bài, danh sách nơi đăng và công tắc
+*Tự động đăng* / từng bot. Thẻ cuối menu trái cho biết tool đang chạy hay cần xử lý; thanh trên có nút thu menu và
+‹ › (Alt+← / Alt+→).
 
 ### Cài đặt đáng chú ý
 
 - **Gộp tin liên tiếp**: các tin của cùng người gửi trong N giây (mặc định 60) thành 1 bài — ảnh 1 tin, chữ 1 tin
   vẫn ra 1 bài Facebook. Album luôn gộp.
-- **Bài có video: đăng thành Reel**: bài có 1 video (+ tối đa 1 ảnh) đăng thành Reel, ảnh làm ảnh bìa.
+- **Bài có video: đăng thành Reel** (chỉ Fanpage): bài có 1 video (+ tối đa 1 ảnh) đăng thành Reel, ảnh làm ảnh bìa.
+  Trang cá nhân luôn đăng như bài viết thường (ảnh + video chung 1 bài), quyền xem = mặc định của tài khoản.
 - **Tải video > 20 MB** (tab Kết nối): Bot API chỉ cho tải ≤ 20 MB. Bấm *Lấy tự động* → nhập số điện thoại
   Telegram → nhập mã Telegram gửi về app → tool tự đăng nhập my.telegram.org, tạo app nếu chưa có, lưu API ID / Hash
   (không mở trình duyệt). Phiên được nhớ: lần sau *Lấy lại mã* không cần nhập mã. Có mã xong, các bài đang kẹt vì
@@ -56,6 +59,7 @@ công tắc *Tự động đăng* và bật / tắt từng bot, hoạt động g
 Bot Telegram (Bot API, mỗi bot 1 luồng) ─► data/teletofb.db (bài; ảnh/video tải về data/media)
                                                    │
 Fanpage ◄── Business Suite › Tạo bài viết / Tạo thước phim ◄── hồ sơ ShardX của tài khoản Facebook
+Trang cá nhân ◄── facebook.com › "Bạn đang nghĩ gì?" ◄────────────┘
 ```
 
 - Mỗi bài × mỗi Page = 1 việc đăng; không tự đăng 1 bài 2 lần lên cùng Page.
@@ -66,7 +70,8 @@ Fanpage ◄── Business Suite › Tạo bài viết / Tạo thước phim ◄
 - Facebook hết phiên / bắt xác minh: bài của tài khoản đó **tạm dừng** (vẫn giữ trong hàng), đăng nhập lại là đăng
   tiếp.
 - Đăng lần lượt, nghỉ giữa 2 lượt (mặc định 5 phút).
-- An toàn: dừng nếu Business Suite chuyển sang Page khác / ô *Đăng lên* không đúng tên Page.
+- An toàn: dừng nếu Business Suite chuyển sang Page khác / ô *Đăng lên* không đúng tên Page; trang cá nhân: dừng nếu
+  hồ sơ đăng nhập tài khoản khác hoặc đang dùng Facebook với tư cách 1 Trang.
 - Ảnh chụp mỗi lượt đăng: `data/logs/`. Link bài video được tìm lại vài phút sau (Facebook xử lý video nền).
 
 ## Mã nguồn
@@ -74,7 +79,7 @@ Fanpage ◄── Business Suite › Tạo bài viết / Tạo thước phim ◄
 | File | Việc |
 |---|---|
 | `teletofb/browsers.py` | Nhân ShardX: tải (kiểm SHA256), tạo / mở hồ sơ vân tay, gắn Playwright qua CDP |
-| `teletofb/fb.py` | Facebook: đăng nhập, quét Page, đăng bài / Reel qua Business Suite, tìm link bài |
+| `teletofb/fb.py` | Facebook: đăng nhập, quét Page, đăng bài / Reel qua Business Suite, đăng lên trang cá nhân, tìm link bài |
 | `teletofb/tg.py` | Bot API: nhận tin, tải file, trả lời |
 | `teletofb/bigfile.py` | Tải file > 20 MB qua MTProto (pyrofork) bằng token bot |
 | `teletofb/tgapi.py` | Lấy API ID / Hash từ my.telegram.org (HTTP: số điện thoại + mã; dự phòng: trình duyệt) |
