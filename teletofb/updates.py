@@ -128,6 +128,31 @@ def _download(info: dict, dest: Path) -> None:
     os.replace(tmp, dest)
 
 
+def extract(exe: Path, stage: Path) -> Path:
+    """Giải nén bộ cài IExpress (/Q /C /T:) ra thư mục riêng. Không để chính teletofb-setup.exe tự chạy install.cmd:
+    đo 2026-12-18, chạy thường thì IExpress có lúc thoát luôn mà không giải nén / không cài gì (mã thoát 0)."""
+    import shutil
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    subprocess.run([str(exe), "/Q", "/C", f"/T:{stage}"], timeout=180, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    for _ in range(60):         # IExpress có thể trả về trước khi ghi xong file
+        if (stage / "install.cmd").exists() and (stage / "payload.zip").exists():
+            return stage
+        time.sleep(0.5)
+    raise RuntimeError("Không giải nén được bộ cài")
+
+
+def launch(stage: Path, env: dict | None = None) -> subprocess.Popen:
+    """Chạy install.cmd trong cửa sổ console riêng (người dùng thấy tiến trình), tách khỏi app: install.cmd tắt app
+    đang chạy, chép bản mới, cài thư viện rồi mở lại teletofb."""
+    flags = 0x00000010 | 0x00000200          # CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP
+    args = dict(cwd=str(stage), close_fds=True, env={**os.environ, **(env or {})})
+    try:
+        return subprocess.Popen(["cmd", "/c", str(stage / "install.cmd")], creationflags=flags | 0x01000000, **args)
+    except OSError:             # job object không cho BREAKAWAY
+        return subprocess.Popen(["cmd", "/c", str(stage / "install.cmd")], creationflags=flags, **args)
+
+
 def start_update(busy: callable, before_launch: callable) -> None:
     """Tải + kiểm tra + chạy bộ cài ở luồng nền. busy() -> lý do không cập nhật được lúc này ("" = được).
     before_launch(): dừng worker để không bắt đầu bài mới trong lúc bộ cài tắt app."""
@@ -155,13 +180,10 @@ def start_update(busy: callable, before_launch: callable) -> None:
             why2 = busy()
             if why2:
                 raise RuntimeError(why2)
+            stage = extract(exe, d / f"stage-{info['version']}")
             state.update(job="installing", msg=f"Đang cài bản {info['version']} — app sẽ tự mở lại", pct=None)
             before_launch()
-            flags = 0x00000008 | 0x00000200 | 0x01000000   # DETACHED_PROCESS | NEW_PROCESS_GROUP | BREAKAWAY_FROM_JOB
-            try:
-                subprocess.Popen([str(exe)], cwd=str(d), creationflags=flags, close_fds=True)
-            except OSError:     # job không cho breakaway
-                subprocess.Popen([str(exe)], cwd=str(d), creationflags=0x00000008 | 0x00000200, close_fds=True)
+            launch(stage)
         except Exception as e:  # noqa: BLE001
             state.update(job="error", msg=f"Cập nhật lỗi: {e}"[:300], pct=None)
 
