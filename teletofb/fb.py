@@ -186,7 +186,11 @@ def _fill_text(page, text: str, log_dir: Path, stamp: str, root=None) -> None:
         except Exception:       # noqa: BLE001 — bị lớp khác che: đặt con trỏ bằng JS
             box.evaluate("el => { el.focus(); const r = document.createRange(); r.selectNodeContents(el); "
                          "r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }")
-        if attempt:
+        try:        # ô còn chữ (nháp Facebook giữ lại / lần thử trước) -> xoá trước, không đăng dính chữ cũ
+            had = bool(_norm(box.inner_text(timeout=3_000)))
+        except Exception:       # noqa: BLE001
+            had = False
+        if attempt or had:
             page.keyboard.press("ControlOrMeta+A")
             page.keyboard.press("Delete")
             page.wait_for_timeout(500)
@@ -215,6 +219,39 @@ def _click_away(page) -> None:
         page.evaluate("() => { const a = document.activeElement; if (a && a.blur) a.blur(); }")
 
 
+L_PUSH = re.compile(r"thông báo đẩy|push notification", re.I)
+
+
+def _close_push_prompt(page) -> bool:
+    """Hộp 'Yêu cầu thông báo đẩy' (aria-modal, đo 2026-12-18): che cả trang -> mọi nút thành ẩn. Bấm Đóng."""
+    closed = False
+    with contextlib.suppress(Exception):
+        # hộp này nằm ngoài cây trợ năng (get_by_role không thấy) -> tìm theo thuộc tính aria-label
+        dlgs = page.locator('[role="dialog"][aria-label]')
+        for i in range(dlgs.count()):
+            d = dlgs.nth(i)
+            if not L_PUSH.search(d.get_attribute("aria-label") or ""):
+                continue
+            b = d.locator('[role="button"], button').filter(has_text=re.compile(r"^\s*(Đóng|Close)\s*$", re.I))
+            if b.count():
+                b.first.click(timeout=5000)
+                closed = True
+    return closed
+
+
+def _wait_ready(page, loc, timeout_ms: int) -> None:
+    """Chờ nút `loc` hiện; giữa chừng đóng các hộp nhắc che trang (thông báo đẩy). Hết giờ -> ném lỗi như wait_for."""
+    end = time.monotonic() + timeout_ms / 1000
+    while True:
+        _close_push_prompt(page)
+        try:
+            loc.wait_for(timeout=3000)
+            return
+        except Exception:       # noqa: BLE001
+            if time.monotonic() >= end:
+                raise
+
+
 def _uploading(page) -> bool:
     try:
         return page.evaluate("""() => [...document.querySelectorAll('[role=progressbar]')]
@@ -237,7 +274,29 @@ def _reel_uploading(page) -> bool:
         return False
 
 
-def _find_post_link(page, asset_id: str, text: str, since: int) -> str:
+def match_post(posts: list[dict], text: str, since: int, strict: bool = False) -> str:
+    """Chọn link bài vừa đăng trong danh sách {url, title, created_at}.
+    - Bài phải đăng sau `since` (trừ 2 phút lệch giờ). Không có giờ đăng: chỉ nhận khi trùng chữ và không ở chế độ chặt.
+    - Có chữ: đầu nội dung phải trùng. Không chữ (chỉ ảnh/video): chỉ nhận bài mới nhất khi KHÔNG ở chế độ chặt.
+    strict=True: đang xác nhận bài 'chưa rõ đã lên' -> thà không thấy còn hơn báo nhầm bài khác là đã đăng."""
+    want = _norm(text)[:40]
+    for p in posts:
+        if not p.get("url"):
+            continue
+        t = p.get("created_at") or 0
+        if t and t < since - 120:
+            continue
+        if not t and (strict or not want):
+            continue
+        if not want:
+            return "" if strict else p["url"]
+        got = _norm(p.get("title") or "")
+        if got and (got.startswith(want[:30]) or want.startswith(got[:30])):
+            return p["url"]
+    return ""
+
+
+def _find_post_link(page, asset_id: str, text: str, since: int, strict: bool = False) -> str:
     """Mở bảng Đã đăng, tìm bài vừa đăng (cùng đầu nội dung, đăng sau `since`) -> link bài. Không thấy -> ""."""
     bodies: list[str] = []
 
@@ -246,20 +305,19 @@ def _find_post_link(page, asset_id: str, text: str, since: int) -> str:
             with contextlib.suppress(Exception):
                 bodies.append(r.text())
     page.on("response", on_resp)
-    page.goto(PUBLISHED.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
-    want = _norm(text)[:40]
-    for _ in range(12):
-        page.wait_for_timeout(2500)
-        scripts = page.evaluate("() => [...document.querySelectorAll('script[type=\"application/json\"]')]"
-                                ".map(s => s.textContent).filter(t => t.includes('FB_PAGE_POST'))")
-        for p in parse_posts(list(bodies) + scripts):
-            if p["created_at"] and p["created_at"] < since - 120:
-                continue
-            got = _norm(p["title"])
-            if not want or (got and (got.startswith(want[:30]) or want.startswith(got[:30]))):
-                if p.get("url"):
-                    return p["url"]
-    return ""
+    try:
+        page.goto(PUBLISHED.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
+        for _ in range(12):
+            page.wait_for_timeout(2500)
+            scripts = page.evaluate("() => [...document.querySelectorAll('script[type=\"application/json\"]')]"
+                                    ".map(s => s.textContent).filter(t => t.includes('FB_PAGE_POST'))")
+            url = match_post(parse_posts(list(bodies) + scripts), text, since, strict)
+            if url:
+                return url
+        return ""
+    finally:     # gỡ bộ nghe: không thì lúc đóng trình duyệt nó còn đọc phản hồi dở -> in lỗi rác
+        with contextlib.suppress(Exception):
+            page.remove_listener("response", on_resp)
 
 
 def _wait_confirm(page, before: str, composer_part: str, log_dir: Path, stamp: str) -> str:
@@ -354,7 +412,7 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
                 page.goto(REELS.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
                 add = _btn(page, ("Thêm video", "Add video")).first
                 try:
-                    add.wait_for(timeout=WAIT_MS)
+                    _wait_ready(page, add, WAIT_MS)
                 except Exception as e:
                     why = blocked(page)
                     if why:
@@ -455,13 +513,13 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
             ctx.close()
 
 
-def find_link(acc: Path, asset_id: str, text: str, since: int) -> str:
+def find_link(acc: Path, asset_id: str, text: str, since: int, strict: bool = False) -> str:
     """Tìm lại link bài đã đăng (video: Facebook xử lý vài phút mới hiện trong mục Đã đăng). Chạy ẩn."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         ctx = browsers.attach(pw, acc, headless=True)
         try:
-            return _find_post_link(browsers.work_page(ctx), asset_id, text, since)
+            return _find_post_link(browsers.work_page(ctx), asset_id, text, since, strict)
         finally:
             ctx.close()
 
@@ -495,7 +553,7 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
                 page.goto(COMPOSER.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
                 add = _btn(page, L_ADD_MEDIA).first
                 try:
-                    add.wait_for(timeout=WAIT_MS)
+                    _wait_ready(page, add, WAIT_MS)
                 except Exception as e:
                     why = blocked(page)
                     if why:
@@ -583,6 +641,121 @@ def _as_self(ctx, uid: str) -> str:
     return ""
 
 
+# quyền riêng tư bài trang cá nhân: nút dưới tên trong hộp Tạo bài viết (aria-label kiểu 'Chỉnh sửa quyền riêng tư.
+# Đang chia sẻ với Công khai.') -> khung 'Chọn đối tượng' (mỗi dòng role=radio: tên + mô tả) -> 'Xong'
+PRIVACY = {"public": ("Công khai", "Public"), "friends": ("Bạn bè", "Friends"), "only_me": ("Chỉ mình tôi", "Only me")}
+L_AUDIENCE = re.compile(r"quyền riêng tư|đối tượng|chia sẻ với|privacy|audience|sharing with", re.I)
+L_DONE = ("Xong", "Done", "Lưu", "Save", "Áp dụng", "Apply")
+L_DEFAULT_AUD = re.compile(r"đối tượng mặc định|default audience", re.I)
+
+
+def audience_is(label: str, want: str) -> bool:
+    """Chữ trên nút đối tượng ('… Đang chia sẻ với Bạn bè.') có đúng là `want` không. 'Bạn bè của bạn bè',
+    'Bạn bè ngoại trừ…' không tính là 'Bạn bè'."""
+    s = re.sub(r"[\s.:;,]+$", "", (label or "").strip()).lower()
+    for x in PRIVACY[want]:
+        x = x.lower()
+        if s == x or (s.endswith(x) and not re.search(r"(của|of)\s+" + re.escape(x) + "$", s)
+                      and not s[-len(x) - 1].isalnum()):
+            return True
+    return False
+
+
+def _audience_btn(page):
+    """Nút đối tượng trong hộp đăng bài đang hiện — có thể nằm ở bước 'Tiếp' (hộp không còn ô nhập chữ)."""
+    return page.locator('[role="dialog"]:visible').get_by_role("button", name=L_AUDIENCE).last
+
+
+def _audience_now(b) -> list[str]:
+    out = []
+    for f in (lambda: b.get_attribute("aria-label", timeout=3000), lambda: b.inner_text(timeout=3000)):
+        with contextlib.suppress(Exception):
+            v = f()
+            if v:
+                out.append(v.strip())
+    return out
+
+
+def _set_audience(page, want: str, log_dir, stamp, on_step) -> bool:
+    """Đặt đối tượng của bài. False = không thấy nút chọn đối tượng ở khung này (có bản Facebook để ở bước 'Tiếp');
+    đã thấy nút mà không đặt được -> PostError (chưa bấm Đăng nên thử lại được)."""
+    names = PRIVACY[want]
+    b = _audience_btn(page)
+    if not b.count():
+        return False
+    if any(audience_is(x, want) for x in _audience_now(b)):
+        return True
+    step = f"Đặt quyền riêng tư: {names[0]}"
+    on_step(step)
+    b.click()
+    # khung 'Chọn đối tượng' là 1 hộp thoại MỚI; hộp Tạo bài viết vẫn nằm trong trang (ẩn) -> không lấy '.last' bừa
+    pane = page.locator('[role="dialog"]').filter(has=page.locator('input[type="radio"], [role="radio"]')).last
+    for _ in range(20):
+        page.wait_for_timeout(500)
+        if pane.count():
+            break
+    # mỗi dòng: ô radio ẩn (không nhãn) + chữ '<tên>\n<mô tả>' ở phần tử bọc ngoài (đo 2026-12-18) -> tìm dòng có
+    # dòng đầu đúng tên, đánh dấu để bấm; cùng lúc bỏ tick 'Đặt làm đối tượng mặc định' (chỉ đổi cho bài này)
+    found = pane.evaluate("""(d, names) => {
+        const want = names.map(x => x.toLowerCase());
+        const rowOf = el => { let r = el;
+            while (r && r !== d && !(r.innerText || '').trim()) r = r.parentElement;
+            return r && r !== d ? r : null; };
+        d.querySelectorAll('[data-tt-pick],[data-tt-def],[data-tt-def-row]').forEach(e => {
+            delete e.dataset.ttPick; delete e.dataset.ttDef; delete e.dataset.ttDefRow; });
+        let hit = false;
+        for (const r of d.querySelectorAll('input[type=radio], [role=radio]')) {
+            const row = rowOf(r);
+            const first = (row?.innerText || '').trim().split('\\n')[0].trim().toLowerCase();
+            if (want.includes(first)) { row.dataset.ttPick = '1'; hit = true; break; }
+        }
+        for (const c of d.querySelectorAll('input[type=checkbox], [role=checkbox]')) {
+            const row = rowOf(c);
+            const on = c.getAttribute('aria-checked') === 'true' || c.checked === true;
+            if (on && /đối tượng mặc định|default audience/i.test(row?.innerText || '')) {
+                c.dataset.ttDef = '1'; row.dataset.ttDefRow = '1'; }
+        }
+        return hit;
+    }""", list(names))
+    if not found:
+        raise _stuck(page, log_dir, stamp, step, f"không thấy lựa chọn '{names[0]}' trong khung Chọn đối tượng")
+    pane.locator("[data-tt-pick]").first.click()
+    page.wait_for_timeout(800)
+    still_js = """d => [...d.querySelectorAll('[data-tt-def]')].some(c =>
+            c.getAttribute('aria-checked') === 'true' || c.checked === true)"""
+    if pane.locator("[data-tt-def]").count():
+        # ô tick là input ẩn (bấm thẳng không ăn) -> bấm dòng chữ 'Đặt làm đối tượng mặc định' như người dùng
+        for target in (pane.locator("[data-tt-def-row]").first, pane.get_by_text(L_DEFAULT_AUD).first,
+                       pane.locator("[data-tt-def]").first):
+            with contextlib.suppress(Exception):
+                target.click(timeout=5000)
+            page.wait_for_timeout(500)
+            if not pane.evaluate(still_js):
+                break
+        still = pane.evaluate(still_js)
+        if still:
+            raise _stuck(page, log_dir, stamp, step, "không bỏ tick được 'Đặt làm đối tượng mặc định' — dừng để "
+                                                     "không đổi quyền riêng tư mặc định của tài khoản")
+    done = pane.get_by_role("button", name=_names(L_DONE)).last
+    for _ in range(8):
+        if _btn_ready(done):
+            done.click()
+            break
+        page.wait_for_timeout(500)
+    b = _audience_btn(page)
+    try:
+        b.wait_for(state="visible", timeout=15_000)
+    except Exception as e:
+        raise _stuck(page, log_dir, stamp, step, "hộp Tạo bài viết không quay lại sau khi chọn đối tượng") from e
+    page.wait_for_timeout(800)
+    now = _audience_now(b)
+    if not any(audience_is(x, want) for x in now):
+        raise _stuck(page, log_dir, stamp, step,
+                     f"đã chọn '{names[0]}' nhưng nút vẫn ghi '{(now or ['?'])[0][:80]}' — dừng để không đăng sai "
+                     "quyền riêng tư")
+    return True
+
+
 def _composer(page):
     """Hộp 'Tạo bài viết' đang mở (hộp thoại có ô nhập chữ)."""
     return page.locator('[role="dialog"]').filter(has=page.locator(TEXT_BOX)).last
@@ -604,18 +777,24 @@ def _dlg_uploading(dlg) -> bool:
         return False
 
 
+POST_URL = re.compile(r"/(posts|permalink|videos|reel|photo)|story_fbid|fbid=")
+
+
 def _walk_stories(o, out: dict) -> None:
-    """Bài trên tường trong JSON của Facebook: nút Story có 'url' (link bài) — chữ + thời điểm nằm sâu bên trong."""
+    """Bài trên tường trong JSON của Facebook: nút Story. 1 bài có thể nằm ở NHIỀU nút cùng post_id (đo 2026-12-18:
+    nút có 'url' không kèm chữ / giờ; nút có chữ + creation_time lại ghi link ở 'permalink_url') -> gộp theo post_id."""
     if isinstance(o, dict):
-        url = o.get("url")
-        if o.get("__typename") == "Story" and isinstance(url, str) and re.search(
-                r"/(posts|permalink|videos|reel|photo)|story_fbid|fbid=", url):
+        if o.get("__typename") == "Story":
+            url = next((u for u in (o.get("permalink_url"), o.get("url"))
+                        if isinstance(u, str) and POST_URL.search(u)), "")
             found = {"text": "", "time": 0}
             _story_bits(o, found, 0)
             key = str(o.get("post_id") or o.get("id") or url)
-            old = out.get(key)
-            if not old or (found["text"] and not old["title"]):
-                out[key] = {"post_id": key, "url": url, "title": found["text"], "created_at": found["time"]}
+            if key and (url or found["text"] or found["time"]):
+                cur = out.setdefault(key, {"post_id": key, "url": "", "title": "", "created_at": 0})
+                cur["url"] = cur["url"] or url
+                cur["title"] = cur["title"] or found["text"]
+                cur["created_at"] = max(cur["created_at"], found["time"])
         for v in o.values():
             _walk_stories(v, out)
     elif isinstance(o, list):
@@ -653,10 +832,10 @@ def parse_stories(texts: list[str]) -> list[dict]:
                 _walk_stories(json.loads(line), out)
             except ValueError:
                 continue
-    return sorted(out.values(), key=lambda p: -p["created_at"])
+    return sorted((p for p in out.values() if p["url"]), key=lambda p: -p["created_at"])
 
 
-def _find_profile_link(page, uid: str, text: str, since: int) -> str:
+def _find_profile_link(page, uid: str, text: str, since: int, strict: bool = False) -> str:
     """Mở tường của tài khoản, tìm bài vừa đăng (cùng đầu nội dung, đăng sau `since`) -> link. Không thấy -> ""."""
     bodies: list[str] = []
 
@@ -665,39 +844,41 @@ def _find_profile_link(page, uid: str, text: str, since: int) -> str:
             with contextlib.suppress(Exception):
                 bodies.append(r.text())
     page.on("response", on_resp)
-    page.goto(profile_url(uid), wait_until="domcontentloaded", timeout=NAV_MS)
-    want = _norm(text)[:40]
-    for i in range(10):
-        page.wait_for_timeout(2500)
-        if i in (3, 6):
-            with contextlib.suppress(Exception):
-                page.mouse.wheel(0, 1600)       # tải thêm vài bài
-        scripts = page.evaluate("() => [...document.querySelectorAll('script[type=\"application/json\"]')]"
-                                ".map(s => s.textContent).filter(t => t.includes('\"Story\"'))")
-        for p in parse_stories(list(bodies) + scripts):
-            if p["created_at"] and p["created_at"] < since - 120:
-                continue
-            got = _norm(p["title"])
-            if (not want and p["created_at"]) or (want and got and (got.startswith(want[:30]) or
-                                                                    want.startswith(got[:30]))):
-                return p["url"]
-    return ""
+    try:
+        page.goto(profile_url(uid), wait_until="domcontentloaded", timeout=NAV_MS)
+        for i in range(10):
+            page.wait_for_timeout(2500)
+            if i in (3, 6):
+                with contextlib.suppress(Exception):
+                    page.mouse.wheel(0, 1600)       # tải thêm vài bài
+            scripts = page.evaluate("() => [...document.querySelectorAll('script[type=\"application/json\"]')]"
+                                    ".map(s => s.textContent).filter(t => t.includes('\"Story\"'))")
+            url = match_post(parse_stories(list(bodies) + scripts), text, since, strict)
+            if url:
+                return url
+        return ""
+    finally:     # gỡ bộ nghe: không thì lúc đóng trình duyệt nó còn đọc phản hồi dở -> in lỗi rác
+        with contextlib.suppress(Exception):
+            page.remove_listener("response", on_resp)
 
 
-def find_profile_link(acc: Path, uid: str, text: str, since: int) -> str:
+def find_profile_link(acc: Path, uid: str, text: str, since: int, strict: bool = False) -> str:
     """Tìm lại link bài đã đăng trên trang cá nhân (video xử lý chậm / chưa rõ đã lên). Chạy ẩn."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         ctx = browsers.attach(pw, acc, headless=True)
         try:
-            return _find_profile_link(browsers.work_page(ctx), uid, text, since)
+            return _find_profile_link(browsers.work_page(ctx), uid, text, since, strict)
         finally:
             ctx.close()
 
 
 def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path], log_dir: Path,
-                    show_browser: bool = False, dry_run: bool = False, on_step=lambda s: None) -> dict:
-    """Đăng 1 bài lên trang cá nhân của tài khoản (uid = mã người dùng). Quyền xem: mặc định của tài khoản.
+                    show_browser: bool = False, dry_run: bool = False, on_step=lambda s: None,
+                    privacy: str = "") -> dict:
+    """Đăng 1 bài lên trang cá nhân của tài khoản (uid = mã người dùng).
+    privacy: '' = giữ đối tượng Facebook đang chọn sẵn; 'public' | 'friends' | 'only_me' = đặt cho riêng bài này
+    (không đổi mặc định của tài khoản; không đặt được thì KHÔNG đăng).
     facebook.com (đo 2026-12, tiếng Việt): ô '<tên> ơi, bạn đang nghĩ gì thế?' -> hộp 'Tạo bài viết' (ô chữ
     contenteditable role=textbox, nút 'Ảnh/video' -> ô chọn file nhiều ảnh + video) -> 'Đăng' (có bản hiện 'Tiếp' trước).
     dry_run=True: làm hết các bước nhưng KHÔNG bấm Đăng."""
@@ -707,6 +888,8 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
     files = [Path(f) for f in files]
     if not text.strip() and not files:
         raise PostError("Bài trống (không có chữ lẫn ảnh/video)", kind="content")
+    if privacy and privacy not in PRIVACY:
+        raise PostError(f"Quyền riêng tư không hợp lệ: {privacy}", kind="content")
     with sync_playwright() as pw:
         on_step("Mở hồ sơ trình duyệt")
         try:
@@ -729,7 +912,7 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                 page.goto(HOME, wait_until="domcontentloaded", timeout=NAV_MS)
                 opener = page.get_by_role("button", name=L_WHATS_ON).first
                 try:
-                    opener.wait_for(timeout=WAIT_MS)
+                    _wait_ready(page, opener, WAIT_MS)
                 except Exception as e:
                     why = blocked(page)
                     if why:
@@ -748,6 +931,7 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                 except Exception as e:
                     raise _stuck(page, log_dir, stamp, "Mở ô Tạo bài viết", "hộp Tạo bài viết không mở") from e
                 page.wait_for_timeout(1500)
+                aud_ok = not privacy or _set_audience(page, privacy, log_dir, stamp, on_step)
 
                 if text.strip():
                     on_step("Điền nội dung")
@@ -783,6 +967,8 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                         nxt.click()
                         went_next = True
                         page.wait_for_timeout(2500)
+                        if not aud_ok:              # bản có bước 'Tiếp': nút đối tượng nằm ở khung Cài đặt bài viết
+                            aud_ok = _set_audience(page, privacy, log_dir, stamp, on_step)
                         continue
                     calm = calm + 1 if (_btn_ready(post_btn) and not busy) else 0
                     if calm >= 3:
@@ -790,6 +976,12 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                     page.wait_for_timeout(2000)
                 else:
                     raise _stuck(page, log_dir, stamp, "Chờ tải ảnh/video", "nút Đăng chưa bấm được")
+                if not aud_ok:
+                    aud_ok = _set_audience(page, privacy, log_dir, stamp, on_step)
+                if not aud_ok:
+                    raise _stuck(page, log_dir, stamp, f"Đặt quyền riêng tư: {PRIVACY[privacy][0]}",
+                                 "không thấy nút chọn đối tượng trong hộp Tạo bài viết — dừng để không đăng sai "
+                                 "quyền riêng tư")
                 shot = _shot(page, log_dir, stamp, "ready")
                 if dry_run:
                     return {"status": "dry_run", "url": "", "shot": shot}

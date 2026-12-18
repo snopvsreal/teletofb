@@ -10,6 +10,11 @@ dấu vân tay cố định + cookie + proxy tuỳ chọn). Tool chạy độc l
 **Cách 1 — bản cài đặt:** chạy `teletofb-setup.exe` (mục Releases). Tool cài vào
 `%LOCALAPPDATA%\teletofb`, tạo lối tắt ở Desktop và Start Menu. Lần cài đầu cần mạng (tải Python + thư viện).
 
+**Cập nhật ngay trong app** (từ 0.4.1): tool tự hỏi bản mới trên GitHub khi mở và 6 giờ / lần; có bản mới thì thanh
+trạng thái hiện *Có bản x.y.z* và mục **Cài đặt › Cập nhật** có nút *Cập nhật lên x.y.z*. Tool tải bộ cài, kiểm tra
+SHA256 rồi chạy: app tắt một lát rồi tự mở lại, dữ liệu (`data\`) giữ nguyên. Đang đăng dở một bài thì chờ xong mới
+cập nhật. Bản chạy từ mã nguồn chỉ báo có bản mới, không tự cập nhật.
+
 **Cách 2 — từ mã nguồn:**
 
 1. `setup.bat` — cài môi trường Python riêng bằng [uv](https://docs.astral.sh/uv/) + tải trình duyệt ShardX (~200 MB, kiểm SHA256).
@@ -24,8 +29,8 @@ Lần đầu mở, **Trang chủ** hiện danh sách **Bắt đầu** (4 bước
 2. **Kết nối › Bot Telegram**: dán token bot (từ @BotFather) → Thêm bot (Enter cũng được).
 3. Ngay trong thẻ bot: tick **nơi đăng** (trang cá nhân / Page) bài của bot sẽ lên; mục *Nhóm / kênh nguồn* cho lọc nhóm và cho biết bot
    có đọc được mọi tin không (admin / đã tắt privacy).
-4. Thêm bot làm quản trị viên nhóm / kênh nguồn (hoặc nhắn thẳng cho bot). Bài vào **Chờ duyệt** → sửa chữ →
-   **Thử (không đăng)** → **Đăng**. Hoặc bật *Tự động đăng bài mới* trong Cài đặt.
+4. Thêm bot làm quản trị viên nhóm / kênh nguồn (hoặc nhắn thẳng cho bot). Cài mới thì bài mới mặc định **tự đăng**; máy cập nhật từ bản cũ giữ như trước (tắt *Tự động đăng bài mới* trong Cài đặt
+   nếu muốn duyệt từng bài: bài vào **Chờ duyệt** → sửa chữ → **Thử (không đăng)** → **Đăng**).
 
 Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm link), ❌ lỗi.
 
@@ -65,13 +70,16 @@ Trang cá nhân ◄── facebook.com › "Bạn đang nghĩ gì?" ◄───
 - Mỗi bài × mỗi Page = 1 việc đăng; không tự đăng 1 bài 2 lần lên cùng Page.
 - Lỗi **trước** khi bấm Đăng (mạng, trang chậm, nút chưa hiện): tự thử lại sau 1, 5, 15 phút rồi mới báo lỗi.
 - Lỗi **sau** khi bấm Đăng, hoặc tool tắt giữa lúc đăng: bài thành *Cần kiểm tra* — tool tự dò bài trên Page
-  15 phút (thấy là chuyển *Đã đăng*), không bao giờ tự đăng lại; không thấy thì bạn bấm *Đã lên rồi* hoặc
-  *Chưa lên — đăng lại*.
+  15 phút (thấy bài **đăng sau lúc đó, trùng nội dung** là chuyển *Đã đăng*; bài chỉ có ảnh/video không có chữ thì
+  không tự đoán), không bao giờ tự đăng lại; không thấy thì bạn bấm *Đã lên rồi* hoặc *Chưa lên — đăng lại*.
+- Facebook hiện hộp nhắc *bật thông báo đẩy* che trang: tool tự bấm Đóng rồi đăng tiếp.
 - Facebook hết phiên / bắt xác minh: bài của tài khoản đó **tạm dừng** (vẫn giữ trong hàng), đăng nhập lại là đăng
   tiếp.
 - Đăng lần lượt, nghỉ giữa 2 lượt (mặc định 5 phút).
 - An toàn: dừng nếu Business Suite chuyển sang Page khác / ô *Đăng lên* không đúng tên Page; trang cá nhân: dừng nếu
   hồ sơ đăng nhập tài khoản khác hoặc đang dùng Facebook với tư cách 1 Trang.
+- Quyền riêng tư bài trang cá nhân (Cài đặt): giữ như Facebook đang chọn / Công khai / Bạn bè / Chỉ mình tôi. Chỉ đặt
+  cho bài đó, không đổi mặc định của tài khoản; không đặt được thì dừng, không đăng.
 - Ảnh chụp mỗi lượt đăng: `data/logs/`. Link bài video được tìm lại vài phút sau (Facebook xử lý video nền).
 
 ## Mã nguồn

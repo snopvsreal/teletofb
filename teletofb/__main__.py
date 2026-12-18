@@ -70,6 +70,8 @@ def main() -> None:
     st = Store()
     wk = worker.Worker(st)
     wk.start()
+    from . import updates
+    threading.Thread(target=updates.loop, args=(wk.stop,), daemon=True, name="update-check").start()
     app = web.create(st, wk)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.port, log_level="warning"))
     t = threading.Thread(target=server.run, daemon=True, name="web")

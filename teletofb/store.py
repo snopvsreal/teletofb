@@ -90,12 +90,13 @@ DEFAULTS = {
     "offset": 0,                 # update_id tiếp theo
     "chat_filter": [],           # chỉ lấy tin của các chat này ([] = mọi chat)
     "page_ids": [],              # Page dytool sẽ đăng lên
-    "auto_post": False,          # True: bài mới tự vào hàng đăng; False: chờ bạn bấm Đăng
+    "auto_post": True,           # True (mặc định): bài mới tự vào hàng đăng; False: chờ bạn bấm Đăng
     "interval_min": 5,           # nghỉ tối thiểu giữa 2 lượt đăng (phút)
     "template": "{text}",        # mẫu nội dung; {text} = chữ của bài Telegram, {chat} = tên nhóm/kênh
     "strip_links": False,        # bỏ link t.me và @username khỏi nội dung
     "show_browser": False,       # hiện cửa sổ trình duyệt khi đăng (để xem / gỡ lỗi)
     "skip_old": True,            # lần đầu chạy: bỏ qua tin cũ còn tồn trên Telegram
+    "profile_privacy": "",       # bài trang cá nhân: "" = giữ đối tượng Facebook đang chọn | public | friends | only_me
     "video_as_reel": True,       # bài 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
     "tg_api_id": "",            # API ID + Hash (my.telegram.org) để tải file > 20 MB qua MTProto
     "tg_api_hash": "",
@@ -115,7 +116,12 @@ class Store:
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.execute("PRAGMA journal_mode=WAL")
+        fresh = not self.c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone()
         self.c.executescript(SCHEMA)
+        # "tự đăng" mặc định chỉ bật cho máy cài mới; máy đang dùng bản cũ (chưa từng chỉnh) giữ "chờ duyệt"
+        # như trước, để cập nhật xong không tự đăng bài mà người dùng không hay biết
+        if not self.c.execute("SELECT 1 FROM settings WHERE key='auto_post'").fetchone():
+            self.c.execute("INSERT INTO settings(key,value) VALUES('auto_post', ?)", ("true" if fresh else "false",))
         cols = {r[1] for r in self.c.execute("PRAGMA table_info(posts)")}
         if "bot_id" not in cols:
             self.c.execute("ALTER TABLE posts ADD COLUMN bot_id INTEGER")

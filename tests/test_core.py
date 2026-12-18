@@ -405,6 +405,135 @@ def test_autostart_file(monkeypatch=None):
             desktop.STARTUP, desktop.LAUNCHER = old
 
 
+
+
+def test_auto_post_default_on():
+    """Cài mới: bật Tự động đăng; bản cũ cập nhật lên hoặc ai đã tự tắt: giữ chờ duyệt."""
+    with tempfile.TemporaryDirectory() as td:
+        st = Store(Path(td) / "t.db")
+        assert st.get("auto_post") is True
+        st.set(auto_post=False)
+        st.c.close()
+        st2 = Store(Path(td) / "t.db")
+        assert st2.get("auto_post") is False
+        st2.c.close()
+        # cài mới, mở lại lần 2 vẫn bật
+        st3 = Store(Path(td) / "n.db")
+        st3.c.close()
+        st3 = Store(Path(td) / "n.db")
+        assert st3.get("auto_post") is True
+        st3.c.close()
+        # DB của bản cũ (chưa từng chỉnh tự đăng) -> giữ chờ duyệt sau khi cập nhật
+        import sqlite3
+        old = sqlite3.connect(Path(td) / "o.db")
+        old.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT)")
+        old.execute("INSERT INTO settings VALUES('interval_min','5')")
+        old.commit()
+        old.close()
+        st4 = Store(Path(td) / "o.db")
+        assert st4.get("auto_post") is False
+        st4.c.close()
+
+
+def test_audience_is():
+    """Nhận ra đối tượng đang chọn từ chữ trên nút của Facebook; không nhầm 'Bạn bè của bạn bè' là 'Bạn bè'."""
+    from teletofb import fb
+    assert fb.audience_is("Chỉnh sửa quyền riêng tư. Đang chia sẻ với Công khai.", "public")
+    assert fb.audience_is("Bạn bè", "friends")
+    assert fb.audience_is("Edit privacy. Sharing with Only me.", "only_me")
+    assert not fb.audience_is("Chỉnh sửa quyền riêng tư. Đang chia sẻ với Bạn bè của bạn bè.", "friends")
+    assert not fb.audience_is("Đang chia sẻ với Bạn bè ngoại trừ: An", "friends")
+    assert not fb.audience_is("Đang chia sẻ với Công khai.", "only_me")
+    with tempfile.TemporaryDirectory() as td:
+        st = Store(Path(td) / "t.db")
+        assert st.get("profile_privacy") == ""
+        st.c.close()
+
+
+def test_parse_stories_split_nodes():
+    """Facebook 2026-12: 1 bài nằm ở 2 nút Story cùng post_id — nút 'url' không có chữ, nút có chữ + giờ ghi link ở
+    'permalink_url' -> phải gộp lại thì mới khớp được bài vừa đăng."""
+    import json
+    from teletofb import fb
+    a = {"__typename": "Story", "post_id": "122", "url": "https://web.facebook.com/x/posts/pfbidA"}
+    b = {"__typename": "Story", "post_id": "122", "creation_time": 1797575493,
+         "permalink_url": "https://web.facebook.com/x/posts/pfbidA",
+         "comet_sections": {"__typename": "CometStorySections", "content": {"story": {
+             "message": {"text": "Bài thử teletofb — Công khai"}}}}}
+    lone = {"__typename": "Story", "post_id": "999", "creation_time": 5, "message": {"text": "không có link"}}
+    got = fb.parse_stories([json.dumps({"data": [a, {"x": b}, lone]})])
+    assert got == [{"post_id": "122", "url": "https://web.facebook.com/x/posts/pfbidA",
+                    "title": "Bài thử teletofb — Công khai", "created_at": 1797575493}]
+
+
+def test_match_post():
+    from teletofb.fb import match_post
+    since = 1_000_000
+    old = {"url": "u/old", "title": "Xin chào cả nhà", "created_at": since - 3600}
+    notime = {"url": "u/notime", "title": "Xin chào cả nhà", "created_at": 0}
+    new = {"url": "u/new", "title": "Xin chào cả nhà", "created_at": since + 30}
+    other = {"url": "u/other", "title": "", "created_at": since + 40}
+    # bài cũ cùng chữ không bao giờ được nhận
+    assert match_post([old], "Xin chào cả nhà", since) == ""
+    assert match_post([old, new], "Xin chào cả nhà", since, strict=True) == "u/new"
+    # không có giờ đăng: chỉ nhận khi trùng chữ và không chặt
+    assert match_post([notime], "Xin chào cả nhà", since) == "u/notime"
+    assert match_post([notime], "Xin chào cả nhà", since, strict=True) == ""
+    assert match_post([notime], "", since) == ""
+    # bài chỉ có ảnh/video: lấy bài mới nhất khi đã biết chắc vừa đăng, không dùng để xác nhận bài chưa rõ
+    assert match_post([other], "", since) == "u/other"
+    assert match_post([other], "", since, strict=True) == ""
+    # chữ khác -> không nhận
+    assert match_post([new], "Bài khác hẳn", since) == ""
+
+
+
+def test_updates():
+    """Cập nhật trong app: so phiên bản, đọc bản phát hành GitHub, chỉ bản cài mới tự cập nhật, từ chối khi bận."""
+    from teletofb import updates
+    assert updates.newer("0.4.1", "0.4.0") and updates.newer("v0.10.0", "0.9.9")
+    assert not updates.newer("0.4.0", "0.4.0") and not updates.newer("", "0.4.0") and not updates.newer("0.3.9", "0.4.0")
+    rel = {"tag_name": "v0.4.1", "html_url": "https://x/r", "body": "Sửa lỗi",
+           "assets": [{"name": "teletofb-setup.exe", "browser_download_url": "https://x/s.exe", "size": 4,
+                       "digest": "sha256:ABCD"}]}
+    info = updates.parse_release(rel)
+    assert info["version"] == "0.4.1" and info["sha256"] == "abcd" and info["url"] == "https://x/s.exe"
+    assert updates.parse_release({"tag_name": "v1", "assets": [{"name": "khac.zip"}]}) is None
+    old = dict(updates.state)
+    try:
+        updates.state.update(latest=info, job="", error="")
+        snap = updates.snapshot()
+        assert snap["available"] == updates.newer("0.4.1", updates.installed())
+        # chạy từ mã nguồn (không phải %LOCALAPPDATA%\teletofb) -> không tự cập nhật
+        if not updates.can_self_update():
+            try:
+                updates.start_update(lambda: "", lambda: None)
+                raise AssertionError("phải từ chối")
+            except ValueError as e:
+                assert "mã nguồn" in str(e)
+        orig = updates.can_self_update
+        updates.can_self_update = lambda: True
+        try:
+            updates.state["latest"] = {**info, "version": "99.0.0"}
+            try:
+                updates.start_update(lambda: "Đang đăng một bài", lambda: None)
+                raise AssertionError("phải từ chối khi đang đăng")
+            except ValueError as e:
+                assert "Đang đăng" in str(e)
+            assert updates.state["job"] == ""
+            updates.state["latest"] = {**info, "version": "99.0.0", "sha256": ""}
+            try:
+                updates.start_update(lambda: "", lambda: None)
+                raise AssertionError("không có SHA256 thì không cài")
+            except ValueError as e:
+                assert "SHA256" in str(e)
+        finally:
+            updates.can_self_update = orig
+    finally:
+        updates.state.clear()
+        updates.state.update(old)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

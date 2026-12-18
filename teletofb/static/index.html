@@ -131,6 +131,10 @@ main{padding:28px 36px 72px;max-width:1400px;width:100%}
 .sb-sys{flex:none;margin-left:auto}
 .sb-ver{flex:none;color:var(--t3)}
 .sb-sys+.sb-ver{border-left:1px solid var(--line)}
+.sb-ver.has-upd{color:var(--primary-text);font-weight:600}
+.spin{width:14px;height:14px;flex:none;border:2px solid var(--line-strong);border-top-color:var(--primary);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}}
 .sb-bar{position:absolute;left:0;right:0;bottom:0;height:2px;overflow:hidden;background:var(--line);pointer-events:none}
 .sb-bar>span{position:absolute;top:0;bottom:0;left:0;width:30%;background:var(--primary);animation:sb-slide 1.6s ease-in-out infinite}
 @keyframes sb-slide{0%{left:-30%}100%{left:100%}}
@@ -398,7 +402,7 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
     <button class="nav-item" data-tab="connect" title="Kết nối"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5 14.5 9.5"/><path d="M11 6.5 13 4.5a4 4 0 0 1 5.6 5.6L16.5 12M13 17.5 11 19.5a4 4 0 0 1-5.6-5.6L7.5 12"/></svg><span class="label">Kết nối</span></button>
     <button class="nav-item" data-tab="logs" title="Nhật ký"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h9l3 3V20.5H6z"/><path d="M9 10h6M9 14h6M9 18h4"/></svg><span class="label">Nhật ký</span></button>
     <div class="nav-foot">
-      <button class="nav-item" data-tab="settings" title="Cài đặt"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg><span class="label">Cài đặt</span></button>
+      <button class="nav-item" data-tab="settings" title="Cài đặt"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="label">Cài đặt</span><span class="badge" id="nUpd" hidden>Mới</span></button>
     </div>
   </nav>
   <div class="content" id="content">
@@ -492,6 +496,12 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
 
   <section id="tab-settings" hidden>
     <div class="set">
+      <div class="set-sec" id="updSec">
+        <h2>Cập nhật</h2>
+        <div class="set-list"><div class="set-row"><div class="set-label"><b>Phiên bản teletofb</b><small id="updCur"></small></div>
+          <div id="updBox"></div></div></div>
+      </div>
+
       <div class="set-sec">
         <h2>Cách đăng</h2>
         <p class="hint">Mọi thay đổi ở đây được lưu ngay.</p>
@@ -499,6 +509,11 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
           <div class="set-row"><div class="set-label"><b>Tự động đăng bài mới</b><small>Tắt: bài mới nằm ở “Chờ duyệt”, bạn xem / sửa chữ rồi bấm Đăng.</small></div>
             <div class="ctl-line"><label class="sw"><input type="checkbox" id="auto_post"><span></span></label>
               <span class="hint">Bật: bài mới nhận từ bot tự vào hàng đăng lên nơi đăng của bot (bài đang chờ duyệt từ trước không tự đăng).</span></div></div>
+          <div class="set-row"><div class="set-label"><b>Quyền riêng tư trang cá nhân</b><small>Ai được xem bài tool đăng lên trang cá nhân.</small></div>
+            <div class="ctl-line"><select id="profile_privacy" style="width:220px">
+                <option value="">Giữ như Facebook đang chọn</option><option value="public">Công khai</option>
+                <option value="friends">Bạn bè</option><option value="only_me">Chỉ mình tôi</option></select>
+              <span class="hint">Chỉ áp dụng cho bài đăng, không đổi đối tượng mặc định của tài khoản. Không đặt được thì tool dừng, không đăng bài.</span></div></div>
           <div class="set-row"><div class="set-label"><b>Bài có video: đăng thành Reel</b><small>Chỉ áp dụng cho Fanpage.</small></div>
             <div class="ctl-line"><label class="sw"><input type="checkbox" id="video_as_reel"><span></span></label>
               <span class="hint">Bài có 1 video (kèm tối đa 1 ảnh) đăng thành Reel, ảnh làm ảnh bìa. Trang cá nhân luôn đăng như bài viết thường.</span></div></div>
@@ -550,7 +565,7 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
       <span id="sbApps" style="display:contents"><span class="sb-app is-idle"><span class="sb-dot"></span><span class="sb-t">Đang tải…</span></span></span>
       <svg class="sb-up" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg></button></div>
     <span id="sbRight" style="display:contents"></span>
-    <span class="sb-b sb-ver" id="sbVer" title="Đóng cửa sổ: tool vẫn chạy ở khay">teletofb</span>
+    <button type="button" class="sb-b sb-ver" id="sbVer" data-settings="#updSec" title="Phiên bản — bấm để kiểm tra cập nhật">teletofb</button>
   </footer>
 </div>
 <div class="sb-pop" id="sbPop" role="dialog" aria-label="Chi tiết việc đang làm" hidden></div>
@@ -665,7 +680,7 @@ async function renderHome(issues){
       const me = pg.kind === "profile", bad = pg.account_status !== "logged_in", u = pageUrl(pg);
       return `<div class="ctl"><span class="av ${me ? "me" : "c" + (i % 4)}">${esc(initials(pg.name))}</span><div class="tx">
         <b>${u ? `<a href="${esc(u)}" target="_blank" style="color:inherit">${esc(pg.name)}</a>` : esc(pg.name)}</b>
-        <small>${me ? "Trang cá nhân" : "Fanpage"} · ${bad ? "<span style='color:var(--red)'>tài khoản chưa đăng nhập</span>" : bs.length ? "bot " + bs.join(", ") : "chưa bot nào đăng"}</small></div></div>`; }).join(""));
+        <small>${me ? "Trang cá nhân" + ({public:" (Công khai)", friends:" (Bạn bè)", only_me:" (Chỉ mình tôi)"}[S.settings.profile_privacy] || "") : "Fanpage"} · ${bad ? "<span style='color:var(--red)'>tài khoản chưa đăng nhập</span>" : bs.length ? "bot " + bs.join(", ") : "chưa bot nào đăng"}</small></div></div>`; }).join(""));
   // điều khiển nhanh
   const ctl = [`<div class="ctl"><div class="tx"><b>Tự động đăng bài mới</b><small>${S.settings.auto_post ? "Bài mới tự lên, không cần duyệt" : "Bài mới chờ bạn bấm Đăng"}</small></div>
       <label class="sw"><input type="checkbox" id="hAuto" ${S.settings.auto_post ? "checked" : ""}><span></span></label></div>`]
@@ -862,6 +877,7 @@ function renderSettings(){
   if(!optsDrawn){
     ["auto_post","strip_links","show_browser","skip_old","video_as_reel","close_to_tray"].forEach(k => $("#"+k).checked = !!s[k]);
     $("#interval_min").value = s.interval_min; $("#merge_sec").value = s.merge_sec; $("#template").value = s.template;
+    $("#profile_privacy").value = s.profile_privacy || "";
     optsDrawn = true;
   }
   $("#autostart").checked = !!S.autostart;
@@ -1069,6 +1085,9 @@ $("#saveApi").onclick =() => act(async () => {
   if($("#tg_api_hash").value.trim()) body.tg_api_hash = $("#tg_api_hash").value.trim();
   const r = await api("/api/settings", body); $("#tg_api_hash").value = ""; return r;
 }, "Đã lưu API ID / Hash");
+const PRIV_NAME = {"": "giữ như Facebook đang chọn", public: "Công khai", friends: "Bạn bè", only_me: "Chỉ mình tôi"};
+$("#profile_privacy").onchange = e => act(()=>api("/api/settings", {profile_privacy: e.target.value}),
+  "Bài trang cá nhân: " + PRIV_NAME[e.target.value]);
 $("#template").onchange = e => act(()=>api("/api/settings", {template: e.target.value}), "Đã lưu mẫu nội dung");
 async function loadLogs(){
   const r = await api("/api/logs");
@@ -1127,7 +1146,11 @@ function renderBar(I, live){
   setHTML($("#sbApps"), parts.join(""));
   const hasErr = I.some(x => x.cls === "err");
   setHTML($("#sbRight"), I.length ? `<button type="button" class="sb-b sb-sys ${hasErr ? "err" : "warn"}" data-tabgo="home"><span class="sb-dot" aria-hidden="true"></span>${I.length} việc cần xử lý</button>` : "");
-  if(S.version) $("#sbVer").textContent = "teletofb " + S.version;
+  const U = S.update || {};
+  const sv = U.job === "downloading" ? `Đang tải bản ${esc(U.latest.version)}${U.pct != null ? " · " + U.pct + "%" : ""}` :
+    U.job === "installing" ? "Đang cài bản mới…" :
+    U.available ? `<span class="sb-dot" style="background:var(--primary)" aria-hidden="true"></span>Có bản ${esc(U.latest.version)}` : "teletofb " + esc(S.version || "");
+  setHTML($("#sbVer"), sv); $("#sbVer").classList.toggle("has-upd", !!U.available);
   if(!$("#sbPop").hidden) renderPop();
 }
 function renderPop(){
@@ -1156,6 +1179,33 @@ document.addEventListener("click", e => {
   if(!e.target.closest("#sbPop") || e.target.closest("[data-posts],[data-tabgo]")) togglePop(false);
 });
 addEventListener("keydown", e => { if(e.key === "Escape" && !$("#sbPop").hidden){ togglePop(false); $("#sbAll").focus(); } });
+
+// ---------------- cập nhật trong app ----------------
+const fmtSize = b => b >= 1048576 ? (b/1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b/1024)) + " KB";
+function renderUpdate(){
+  const U = S.update || {}, L = U.latest;
+  $("#nUpd").hidden = !U.available;
+  setHTML($("#updCur"), `Đang dùng ${esc(U.current || S.version || "?")}${U.checked_at ? " · kiểm tra lúc " + fmtTime(U.checked_at) : ""}`);
+  let h;
+  if(U.job === "downloading") h = `<div class="ctl-line"><span class="spin" aria-hidden="true"></span><span>${esc(U.msg)}${U.pct != null ? " — " + U.pct + "%" : ""}</span></div>`;
+  else if(U.job === "installing") h = `<div class="ctl-line"><span class="spin" aria-hidden="true"></span><span>${esc(U.msg)}. Cửa sổ cài đặt sẽ hiện ra; xong teletofb tự mở lại, dữ liệu giữ nguyên.</span></div>`;
+  else if(U.available){
+    h = `<div class="ctl-line"><b>Có bản mới ${esc(L.version)}</b>${L.size ? `<span class="hint" style="flex:none">${fmtSize(L.size)}</span>` : ""}
+      ${U.can_update ? `<button class="b p" id="updGo">Cập nhật lên ${esc(L.version)}</button>` : ""}
+      <button class="b" id="updCheck">Kiểm tra lại</button>${L.page ? `<a href="${esc(L.page)}" target="_blank">Trang tải về</a>` : ""}</div>
+      <p class="hint" style="margin:8px 0 0">${U.can_update ? "Tool tải bộ cài, kiểm tra mã SHA256 rồi tự cài: app tắt một lát rồi mở lại. Bài, tài khoản, bot và cài đặt giữ nguyên." :
+        "Bản này chạy từ mã nguồn nên không tự cập nhật — tải bộ cài ở trang tải về."}</p>
+      ${L.notes ? `<details style="margin-top:8px"><summary>Có gì mới</summary><div class="hint" style="white-space:pre-wrap;margin-top:6px">${esc(L.notes)}</div></details>` : ""}`;
+  } else h = `<div class="ctl-line"><span>${L ? "Đang dùng bản mới nhất" : U.checked_at ? "Chưa biết bản mới nhất" : "Chưa kiểm tra"}</span>
+      <button class="b" id="updCheck">Kiểm tra cập nhật</button></div>`;
+  if(U.job === "error" || U.error) h += `<p class="hint" style="margin:8px 0 0;color:var(--err-text)">${esc(U.job === "error" ? U.msg : U.error)}</p>`;
+  setHTML($("#updBox"), h);
+}
+document.addEventListener("click", e => {
+  if(e.target.closest("#updCheck")) act(async () => { const u = await api("/api/update/check", {}); S.update = u; renderUpdate();
+    return {msg: u.error ? "" : u.available ? "Có bản mới " + u.latest.version : "Đang dùng bản mới nhất"}; });
+  else if(e.target.closest("#updGo")) act(()=>api("/api/update/install", {}), "Đang tải bản mới…");
+});
 
 // ---------------- làm mới ----------------
 async function refresh(force){
@@ -1190,6 +1240,7 @@ async function refresh(force){
     $("#nPending").hidden = !np; $("#nPending").textContent = np;
     if(tab === "connect"){ renderAccounts(); renderBotAccs(); renderApi(); if(histOpen.size) loadHist(); }
     if(tab === "settings") renderSettings();
+    renderUpdate();
     if(tab === "posts"){
       POSTS = (await api("/api/posts?limit=150")).posts;
       const sig = JSON.stringify([POSTS, filter]);

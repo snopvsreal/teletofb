@@ -580,7 +580,8 @@ class Worker:
                     label += " (trang cá nhân)"
                     res = fb.publish_profile(acc_dir(page["account_id"]), page["asset_id"], page["name"], text, files,
                                              LOGS, show_browser=bool(cfg.get("show_browser")),
-                                             dry_run=bool(job["dry"]), on_step=step)
+                                             dry_run=bool(job["dry"]), on_step=step,
+                                             privacy=cfg.get("profile_privacy") or "")
                 elif reel:          # 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
                     label += " (Reel)"
                     res = fb.publish_reel(acc_dir(page["account_id"]), page["asset_id"], page["name"], text,
@@ -674,13 +675,14 @@ class Worker:
         """Bài chưa có link ngay (video đang xử lý): tìm lại sau 1, 2, 4, 8 phút; thấy thì lưu + báo Telegram.
         unsure=True: chưa chắc bài đã lên — thấy bài thì chuyển 'Đã đăng'; không thấy thì để người dùng quyết định."""
         label = f"Bài #{post['id']} → {page['name']}"
+        where = "trang cá nhân" if page.get("kind") == "profile" else "Page"
         for delay in (60, 120, 240, 480):
             if self.stop.wait(delay):
                 return
             try:
                 with self._acc_lock(page["account_id"]):
                     find = fb.find_profile_link if page.get("kind") == "profile" else fb.find_link
-                    url = find(acc_dir(page["account_id"]), page["asset_id"], text, since)
+                    url = find(acc_dir(page["account_id"]), page["asset_id"], text, since, strict=unsure)
             except Exception as e:      # noqa: BLE001
                 print(f"{label}: tìm link lỗi: {e}", flush=True)
                 url = ""
@@ -690,7 +692,7 @@ class Worker:
             if url:
                 if unsure:
                     self.st.update_job(jid, status="done", url=url, error=None)
-                    self.st.log(f"{label}: đã thấy bài trên Page — {url}")
+                    self.st.log(f"{label}: đã thấy bài trên {where} — {url}")
                     self.notify(post, f"✅ Bài #{post['id']} đã lên {page['name']}\n{url}")
                     return
                 self.st.update_job(jid, touch=False, url=url)
@@ -698,15 +700,15 @@ class Worker:
                 self.notify(post, f"🔗 Link bài #{post['id']} trên {page['name']}:\n{url}")
                 return
         if unsure:
-            self.st.update_job(jid, touch=False, error="Sau 15 phút chưa thấy bài trên Page — mở Page kiểm tra rồi bấm "
+            self.st.update_job(jid, touch=False, error=f"Sau 15 phút chưa thấy bài trên {where} — mở {where} kiểm tra rồi bấm "
                                                         "'Đã lên rồi' hoặc 'Chưa lên — đăng lại'")
-            self.st.log(f"{label}: 15 phút chưa thấy bài trên Page — cần bạn kiểm tra", "error")
-            self.send_alert(f"⚠️ Bài #{post['id']} → {page['name']}: không chắc đã lên Page. Mở teletofb › Bài viết "
+            self.st.log(f"{label}: 15 phút chưa thấy bài trên {where} — cần bạn kiểm tra", "error")
+            self.send_alert(f"⚠️ Bài #{post['id']} → {page['name']}: không chắc đã lên {where}. Mở teletofb › Bài viết "
                             "để xác nhận (tool sẽ không tự đăng lại).")
             return
-        self.st.log(f"{label}: 15 phút vẫn chưa thấy bài trong mục Đã đăng — kiểm tra Page", "error")
+        self.st.log(f"{label}: 15 phút vẫn chưa thấy bài — kiểm tra {where}", "error")
         self.notify(post, f"⚠️ Bài #{post['id']}: sau 15 phút vẫn chưa thấy bài trên {page['name']} — "
-                          "Facebook có thể còn xử lý video hoặc bài bị lỗi, kiểm tra mục Đã đăng của Page.")
+                          f"Facebook có thể còn xử lý video hoặc bài bị lỗi, kiểm tra {where}.")
 
     def _cleanup(self):
         """Xoá ảnh/video của bài đã đăng xong hết > 3 ngày."""

@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-from . import browsers, desktop, tg, worker
+from . import browsers, desktop, tg, updates, worker
 from .store import LOGS, MEDIA, Store
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -71,7 +71,25 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
                 "engine": {**browsers.engine_state, "installed": browsers.engine_installed()},
                 "counts": st.counts(), "now": int(time.time()), "autostart": desktop.autostart_enabled(),
                 "alerts": list(wk._alerts.values()), "recent": st.recent_jobs(6), "version": VERSION,
+                "update": updates.snapshot(),
                 "done_today": st.done_since(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))}
+
+    # ---------------- cập nhật trong app ----------------
+    @app.post("/api/update/check")
+    def update_check():
+        return updates.check(force=True)
+
+    @app.post("/api/update/install")
+    def update_install():
+        def busy() -> str:
+            if st.q("SELECT 1 FROM jobs WHERE status='running' AND dry=0"):
+                return "Đang đăng một bài — chờ đăng xong rồi cập nhật"
+            return ""
+        try:
+            updates.start_update(busy, wk.stop.set)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+        return updates.snapshot()
 
     @app.get("/api/posts")
     def get_posts(status: str = "", limit: int = 60):
@@ -186,6 +204,11 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         for k, lo, hi in (("interval_min", 0.0, 1440.0), ("merge_sec", 0.0, 3600.0)):
             if k in b:
                 upd[k] = max(lo, min(hi, float(b[k] or 0)))
+        if "profile_privacy" in b:
+            v = str(b["profile_privacy"] or "")
+            if v and v not in ("public", "friends", "only_me"):
+                raise HTTPException(400, "Quyền riêng tư không hợp lệ")
+            upd["profile_privacy"] = v
         if "template" in b:
             upd["template"] = (str(b["template"] or "").strip() or "{text}")[:5000]
         if "tg_api_id" in b:
