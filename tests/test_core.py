@@ -2,6 +2,7 @@
 Chạy: .venv\\Scripts\\python.exe tests\\test_core.py"""
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -194,6 +195,14 @@ def test_merge_consecutive_messages():
         st.merge_posts(a, d)
         p = st.post(a)
         assert st.post(d) is None and p["msg_ids"] == [1, 2, 4] and p["text"] == "Nội dung bài\n\nTin sau"
+        # app tắt giữa lúc lưu tin và lưu offset -> Telegram gửi lại tin đã gộp: không tạo bài thứ 2
+        st.update_post(a, status="queued")
+        assert st.add_message(up(2, 111, text="Nội dung bài"), bot_id=bid) == a
+        assert st.add_message(up(4, 111, text="Tin sau"), bot_id=bid) == a
+        # có bài khác của cùng người đang gom: tin gửi lại vẫn không bị nhét vào bài đó
+        st.set(merge_sec=60)
+        e = st.add_message(up(5, 111, text="Bài mới đang gom"), bot_id=bid)
+        assert st.add_message(up(2, 111, text="Nội dung bài"), bot_id=bid) == a and st.post(e)["msg_ids"] == [5]
         st.c.close()
 
 
@@ -213,6 +222,7 @@ def test_reel_parts():
     assert fb.reel_parts([P("a.jpg"), P("b.jpg"), P("c.mp4")]) is None      # nhiều ảnh -> bài thường
     assert fb.reel_parts([P("a.mp4"), P("b.mp4")]) is None                  # 2 video -> bài thường
     assert fb.reel_parts([P("a.jpg")]) is None
+    assert fb.reel_parts([P("a.pdf"), P("b.mp4")]) is None                  # file không phải ảnh -> không làm ảnh bìa
 
 
 def test_safety_fixes():
@@ -446,7 +456,7 @@ def test_audience_is():
     assert not fb.audience_is("Đang chia sẻ với Công khai.", "only_me")
     with tempfile.TemporaryDirectory() as td:
         st = Store(Path(td) / "t.db")
-        assert st.get("profile_privacy") == ""
+        assert st.get("profile_privacy") == "public"
         st.c.close()
 
 
@@ -485,6 +495,22 @@ def test_match_post():
     assert match_post([other], "", since, strict=True) == ""
     # chữ khác -> không nhận
     assert match_post([new], "Bài khác hẳn", since) == ""
+    # bài đăng quá xa sau mốc (bài sau của tool) -> không nhận; nhiều bài hợp lệ -> lấy bài gần mốc nhất
+    later = {"url": "u/later", "title": "", "created_at": since + 4000}
+    second = {"url": "u/second", "title": "", "created_at": since + 200}
+    assert match_post([later], "", since) == ""
+    assert match_post([second, other], "", since) == "u/other"
+    # bài cũ cùng chữ trong 2 phút lệch giờ + bài mới -> lấy bài mới
+    skew = {"url": "u/skew", "title": "Xin chào cả nhà", "created_at": since - 60}
+    assert match_post([new, skew], "Xin chào cả nhà", since, strict=True) == "u/new"
+    assert match_post([skew], "Xin chào cả nhà", since, strict=True) == "u/skew"
+    # máy lệch giờ: bài trong 5 phút trước `since` vẫn nhận (dự phòng), xa hơn thì không
+    assert match_post([{"url": "u/k", "title": "Xin chào cả nhà", "created_at": since - 250}], "Xin chào cả nhà",
+                      since) == "u/k"
+    assert match_post([{"url": "u/k", "title": "Xin chào cả nhà", "created_at": since - 400}], "Xin chào cả nhà",
+                      since) == ""
+    # link đã thuộc việc đăng khác -> bỏ qua
+    assert match_post([second, other], "", since, skip={"u/other"}) == "u/second"
 
 
 
@@ -507,7 +533,7 @@ def test_updates():
         # chạy từ mã nguồn (không phải %LOCALAPPDATA%\teletofb) -> không tự cập nhật
         if not updates.can_self_update():
             try:
-                updates.start_update(lambda: "", lambda: None)
+                updates.start_update(lambda: "", None)
                 raise AssertionError("phải từ chối")
             except ValueError as e:
                 assert "mã nguồn" in str(e)
@@ -516,14 +542,14 @@ def test_updates():
         try:
             updates.state["latest"] = {**info, "version": "99.0.0"}
             try:
-                updates.start_update(lambda: "Đang đăng một bài", lambda: None)
+                updates.start_update(lambda: "Đang đăng một bài", None)
                 raise AssertionError("phải từ chối khi đang đăng")
             except ValueError as e:
                 assert "Đang đăng" in str(e)
             assert updates.state["job"] == ""
             updates.state["latest"] = {**info, "version": "99.0.0", "sha256": ""}
             try:
-                updates.start_update(lambda: "", lambda: None)
+                updates.start_update(lambda: "", None)
                 raise AssertionError("không có SHA256 thì không cài")
             except ValueError as e:
                 assert "SHA256" in str(e)
@@ -532,6 +558,201 @@ def test_updates():
     finally:
         updates.state.clear()
         updates.state.update(old)
+
+
+
+def test_claim_job_and_cancel_race():
+    """Người dùng Huỷ / Bỏ qua đúng lúc luồng đăng lấy việc: việc đã huỷ không được chạy."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        aid = st.x("INSERT INTO accounts(kind,name,status,info) VALUES('facebook','A','logged_in','{}')").lastrowid
+        st.x("INSERT INTO fb_pages(account_id,name,profile_id,asset_id) VALUES(?,?,?,?)", (aid, "P", "1", "1"))
+        pid = st.x("INSERT INTO posts(group_key,chat_id,chat_title,text,media,status) "
+                   "VALUES('k',1,'c','t','[]','pending')").lastrowid
+        st.add_jobs(pid, st.pages())
+        job = st.next_job()
+        st.x("UPDATE jobs SET status='cancelled' WHERE id=?", (job["id"],))     # huỷ sau khi đã đọc việc
+        assert st.claim_job(job["id"]) is False and st.job(job["id"])["status"] == "cancelled"
+        st.x("UPDATE jobs SET status='queued' WHERE id=?", (job["id"],))
+        assert st.claim_job(job["id"]) is True and st.job(job["id"])["status"] == "running"
+        assert st.claim_job(job["id"]) is False                                 # không nhận 2 lần
+        st.c.close()
+
+
+def test_update_pauses_posting():
+    """Cập nhật: dừng nhận việc mới, chờ bài đang đăng xong rồi mới cài; lỗi thì cho đăng tiếp."""
+    import threading
+    from teletofb import updates
+
+    class W:
+        def __init__(self):
+            self.hold, self.stop, self.running, self.resumed = threading.Event(), threading.Event(), [True], 0
+
+        def pause_posting(self):
+            self.hold.set()
+
+        def resume_posting(self):
+            self.hold.clear()
+            self.resumed += 1
+
+        def posting_now(self):
+            return self.running[0]
+    wk = W()
+    orig = (updates.can_self_update, updates._download, updates.extract, updates.launch, updates.WAIT_POST_S)
+    launched = []
+    old = dict(updates.state)
+    try:
+        updates.can_self_update = lambda: True
+        updates._download = lambda info, dest: None
+        updates.extract = lambda exe, stage: stage
+        updates.launch = lambda stage: launched.append(stage)
+        updates.state.update(latest={"version": "99.0.0", "sha256": "ab", "url": "x"}, job="", error="")
+        updates.start_update(lambda: "", wk)
+        import time
+        for _ in range(20):
+            if wk.hold.is_set():
+                break
+            time.sleep(0.1)
+        assert wk.hold.is_set() and not launched            # đang đăng -> chưa cài
+        wk.running[0] = False
+        for _ in range(60):
+            if launched:
+                break
+            time.sleep(0.1)
+        assert launched and wk.stop.is_set() and updates.state["job"] == "installing"
+        # chạy bộ cài lỗi -> cho đăng tiếp
+        wk2 = W()
+        wk2.running[0] = False
+        updates.launch = lambda stage: (_ for _ in ()).throw(OSError("không chạy được"))
+        updates.state.update(job="")
+        updates.start_update(lambda: "", wk2)
+        for _ in range(60):
+            if updates.state["job"] == "error":
+                break
+            time.sleep(0.1)
+        assert updates.state["job"] == "error" and wk2.resumed == 1 and not wk2.hold.is_set()
+        assert not wk2.stop.is_set()
+    finally:
+        (updates.can_self_update, updates._download, updates.extract, updates.launch, updates.WAIT_POST_S) = orig
+        updates.state.clear()
+        updates.state.update(old)
+
+
+
+def test_telegram_drops_are_visible():
+    """Nhóm đổi ID (nâng siêu nhóm) -> tự cập nhật danh sách nguồn; tin bị bỏ qua -> có dòng nhật ký;
+    mở lại sau khi tắt > 23 giờ -> cảnh báo có thể mất tin."""
+    from teletofb import worker as W
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        wk = W.Worker(st)
+        bid = st.add_bot("1:aaa", "bot1", "Bot 1", chat_filter=["-5"])
+        grp = {"id": -5, "title": "Nhóm", "type": "group"}
+        wk._ingest(bid, {"update_id": 1, "message": {"message_id": 1, "chat": grp, "date": 1,
+                                                     "migrate_to_chat_id": -1009}})
+        assert st.bot(bid)["chat_filter"] == ["-1009"]
+        sup = {"id": -1009, "title": "Nhóm", "type": "supergroup"}
+        wk._ingest(bid, {"update_id": 2, "message": {"message_id": 2, "chat": sup, "date": 1, "from": {"id": 7},
+                                                     "text": "bài"}})
+        assert st.q("SELECT COUNT(*) n FROM posts")[0]["n"] == 1
+        other = {"id": -77, "title": "Nhóm khác", "type": "supergroup"}
+        wk._ingest(bid, {"update_id": 3, "message": {"message_id": 3, "chat": other, "date": 1, "text": "x"}})
+        wk._ingest(bid, {"update_id": 4, "message": {"message_id": 4, "chat": sup, "date": 1, "sticker": {}}})
+        got = []
+        wk.on_event = lambda t, b, k: got.append((t, b, k))
+        wk._ingest(bid, {"update_id": 9, "message": {"message_id": 9, "chat": sup, "date": 1, "from": {"id": 8},
+                                                     "text": "Bài thứ hai"}})
+        assert got and got[-1][2] == "new" and "Nhóm" in got[-1][0] and "Bài thứ hai" in got[-1][1]
+        assert wk.events[-1]["kind"] == "new"
+        inbox = st.recent_inbox()
+        assert inbox[0]["bot"] == "bot1" and inbox[0]["chat_title"] == "Nhóm" and inbox[0]["stage"] == "collecting"
+        st.set(desktop_notify=False)
+        n_ev = len(got)
+        wk._ingest(bid, {"update_id": 10, "message": {"message_id": 10, "chat": sup, "date": 1, "from": {"id": 9},
+                                                      "text": "Bài ba"}})
+        assert len(got) == n_ev and wk.events[-1]["title"].startswith("📥")   # tắt thông báo Windows, app vẫn có
+        logs = " | ".join(r["msg"] for r in st.q("SELECT msg FROM log"))
+        assert "Nhóm khác — nhóm / chat này chưa được tick" in logs and "bỏ qua tin không có chữ" in logs
+        n = st.q("SELECT COUNT(*) n FROM log")[0]["n"]
+        wk._ingest(bid, {"update_id": 5, "message": {"message_id": 5, "chat": other, "date": 1, "text": "y"}})
+        assert st.q("SELECT COUNT(*) n FROM log")[0]["n"] == n          # chỉ ghi 1 lần
+        st.set(last_alive=1000)
+        wk._check_offline(now=1000 + 30 * 3600)
+        assert "đã tắt 30 giờ" in st.q("SELECT msg FROM log ORDER BY id DESC LIMIT 1")[0]["msg"]
+        assert st.get("last_alive") == 1000 + 30 * 3600
+        st.c.close()
+
+
+
+def test_bot_conflict_and_proxy():
+    """Bot chạy ở 2 nơi (409 xen kẽ) -> cảnh báo; proxy Telegram nhận đúng dạng."""
+    from teletofb import tg, worker as W
+    assert tg.proxy_url("") == "" and tg.proxy_url("1.2.3.4:8080") == "http://1.2.3.4:8080"
+    assert tg.proxy_url("http://u:p@h.vn:3128") == "http://u:p@h.vn:3128"
+    for bad in ("socks5://h:1", "h", "http://h"):
+        try:
+            tg.proxy_url(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        wk = W.Worker(st)
+        bid = st.add_bot("1:aaa", "bot1", "Bot 1")
+        sent = []
+        wk.send_alert = lambda t: sent.append(t) or True
+        now = time.time()
+        wk._conflicts[bid] = [now - 100]
+        wk._check_health(now)
+        assert "dup%d" % bid not in wk._alerts            # 1 lần lẻ: có thể chỉ là khởi động lại
+        wk._conflicts[bid].append(now - 10)
+        wk._check_health(now)
+        assert "2 nơi" in wk._alerts["dup%d" % bid]
+        wk._check_health(now + 3600)                      # lâu không còn 409 -> báo đã ổn
+        assert "dup%d" % bid not in wk._alerts
+        st.set(tg_proxy="http://1.2.3.4:8080")
+        assert wk.client(bid).proxy == "http://1.2.3.4:8080"
+        st.set(tg_proxy="")
+        assert wk.client(bid).proxy == tg.system_proxy()
+        st.c.close()
+
+
+
+def test_facebook_clock_skew():
+    """Máy chạy chậm 10 phút: giờ dùng để dò bài lấy theo header Date của Facebook."""
+    from teletofb import fb
+
+    class R:
+        headers = {"date": time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime(time.time() + 600))}
+    fb._sync_clock(R())
+    try:
+        assert abs(fb.now() - (time.time() + 600)) <= 2
+    finally:
+        fb._SKEW = 0.0
+    fb._sync_clock(object())            # không có header: giữ nguyên, không lỗi
+    assert fb._SKEW == 0.0
+
+
+
+def test_profile_privacy_defaults_public():
+    """Bài trang cá nhân mặc định Công khai, kể cả máy cũ đang để 'giữ như Facebook'; chỉnh lại thì giữ nguyên."""
+    import sqlite3
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        p = Path(td) / "t.db"
+        st = Store(p)
+        assert st.get("profile_privacy") == "public"
+        st.c.close()
+        c = sqlite3.connect(p)                  # giả máy cũ: đã chọn 'giữ như Facebook', chưa qua bản 0.4.2
+        c.execute("DELETE FROM settings WHERE key='privacy_public_v1'")
+        c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('profile_privacy','\"\"')")
+        c.commit(); c.close()
+        st = Store(p)
+        assert st.get("profile_privacy") == "public"
+        st.set(profile_privacy="friends")
+        st.c.close()
+        st = Store(p)
+        assert st.get("profile_privacy") == "friends"   # đổi 1 lần thôi, không ghi đè lựa chọn sau đó
+        st.c.close()
 
 
 if __name__ == "__main__":

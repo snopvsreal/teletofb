@@ -11,6 +11,7 @@ if not exist "%DEST%" mkdir "%DEST%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%~dp0payload.zip' -DestinationPath '%DEST%' -Force"
 if errorlevel 1 (
   echo Giai nen loi.
+  call :relaunch
   pause
   exit /b 1
 )
@@ -18,6 +19,7 @@ if errorlevel 1 (
 call "%DEST%\setup.bat" nopause
 if errorlevel 1 (
   echo Cai thu vien loi - kiem tra ket noi mang roi chay lai bo cai.
+  call :relaunch
   pause
   exit /b 1
 )
@@ -40,9 +42,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "$w = New-Object -ComObject WScript.Shell; $d = '%DEST%';" ^
   "foreach ($p in @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('Programs')) ''))) {" ^
   "  $s = $w.CreateShortcut((Join-Path $p 'teletofb.lnk')); $s.TargetPath = (Join-Path $d '.venv\Scripts\pythonw.exe');" ^
-  "  $s.Arguments = '-m teletofb'; $s.WorkingDirectory = $d; $s.Description = 'Telegram bot -> Fanpage Facebook'; $s.Save() }"
+  "  $s.Arguments = '-m teletofb'; $s.WorkingDirectory = $d; $s.Description = 'Telegram bot -> Facebook';" ^
+  "  $s.IconLocation = (Join-Path $d 'teletofb\static\icon.ico') + ',0'; $s.Save() }"
 
 echo.
 echo Da cai xong. Dang mo teletofb...
 start "" /D "%DEST%" "%DEST%\.venv\Scripts\pythonw.exe" -m teletofb
 timeout /t 3 >nul
+exit /b 0
+
+rem cai loi giua chung: mo lai teletofb (ban cu, hoac ban moi neu da chep xong) de tool khong bi tat han
+:relaunch
+if "%TT_TEST%"=="1" exit /b 0
+if exist "%DEST%\.venv\Scripts\pythonw.exe" start "" /D "%DEST%" "%DEST%\.venv\Scripts\pythonw.exe" -m teletofb
+exit /b 0

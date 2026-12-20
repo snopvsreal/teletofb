@@ -10,6 +10,7 @@ Giới hạn của Bot API: chỉ tải được file <= 20 MB; chỉ thấy tin
 from __future__ import annotations
 
 import time
+import urllib.request
 from pathlib import Path
 
 import httpx
@@ -24,13 +25,38 @@ class TGError(RuntimeError):
         self.code = code
 
 
+def system_proxy() -> str:
+    """Proxy của Windows (Cài đặt › Mạng › Proxy / biến môi trường) — httpx tự nó không đọc proxy hệ thống Windows."""
+    try:
+        p = urllib.request.getproxies()
+    except Exception:       # noqa: BLE001
+        return ""
+    v = p.get("https") or p.get("http") or ""
+    return v if v.startswith(("http://", "https://")) else ""
+
+
+def proxy_url(v: str) -> str:
+    """'host:port' / 'http://user:pass@host:port' -> URL proxy hợp lệ, '' nếu trống. Sai dạng -> ValueError."""
+    v = (v or "").strip()
+    if not v:
+        return ""
+    if "://" not in v:
+        v = "http://" + v
+    from urllib.parse import urlsplit
+    u = urlsplit(v)
+    if u.scheme not in ("http", "https") or not u.hostname or not u.port:
+        raise ValueError("Proxy phải có dạng host:cổng hoặc http://user:mật-khẩu@host:cổng")
+    return v
+
+
 class Bot:
-    def __init__(self, token: str):
+    def __init__(self, token: str, proxy: str = ""):
         token = (token or "").strip()
         if not token or ":" not in token:
             raise TGError("Chưa nhập Bot token (dạng 123456:ABC… lấy từ @BotFather)")
         self.token = token
-        self.http = httpx.Client(timeout=httpx.Timeout(70, connect=15))
+        self.proxy = proxy or ""
+        self.http = httpx.Client(timeout=httpx.Timeout(70, connect=15), proxy=self.proxy or None)
 
     def close(self):
         self.http.close()
@@ -40,6 +66,10 @@ class Bot:
         try:
             r = self.http.post(f"{API}/bot{self.token}/{method}", json=params,
                                timeout=http_timeout if http_timeout is not None else httpx.USE_CLIENT_DEFAULT)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ProxyError) as e:
+            raise TGError(f"Không kết nối được api.telegram.org ({type(e).__name__}"
+                          f"{' qua proxy' if self.proxy else ''}) — mất mạng, hoặc nhà mạng đang chặn Telegram: bật VPN, "
+                          "đổi DNS sang 1.1.1.1, hoặc nhập proxy ở Cài đặt › Proxy cho Telegram") from e
         except httpx.HTTPError as e:
             raise TGError(f"Không kết nối được Telegram: {type(e).__name__}") from e
         try:

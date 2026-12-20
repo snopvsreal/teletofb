@@ -222,6 +222,50 @@ def _click_away(page) -> None:
 L_PUSH = re.compile(r"thông báo đẩy|push notification", re.I)
 
 
+L_CLOSE_OVERLAY = re.compile(r"^\s*(Đóng|Close|Không phải bây giờ|Not now|Để sau|Bỏ qua|Skip|Lúc khác|Maybe later)\s*$",
+                             re.I)
+
+
+def _dismiss_overlays(page) -> int:
+    """Đóng các hộp Facebook hay bật ra ở máy / trình duyệt mới (mã PIN Messenger, bật thông báo, lưu đăng nhập…):
+    chúng che trang -> mọi cú bấm chờ 2 phút rồi lỗi. Chỉ đóng hộp KHÔNG phải hộp soạn bài: không có ô nhập chữ,
+    không có nút Đăng / Tiếp / Xong."""
+    n = 0
+    with contextlib.suppress(Exception):
+        dlgs = page.locator('[role="dialog"]:visible')
+        for i in range(min(dlgs.count(), 6) - 1, -1, -1):
+            d = dlgs.nth(i)
+            if d.locator(TEXT_BOX).count() or d.get_by_role("button", name=_names(L_POST + L_NEXT + L_DONE)).count():
+                continue
+            b = d.locator('[role="button"], button').filter(has_text=L_CLOSE_OVERLAY)
+            if not b.count():
+                b = d.locator('[aria-label="Đóng"], [aria-label="Close"]')
+            if b.count():
+                b.first.click(timeout=5000)
+                page.wait_for_timeout(600)
+                n += 1
+    return n
+
+
+def _lang_hint(page) -> str:
+    """Tool chỉ nhận ra giao diện Facebook tiếng Việt / tiếng Anh."""
+    with contextlib.suppress(Exception):
+        lang = (page.evaluate("() => document.documentElement.lang") or "").lower()
+        if lang and not lang.startswith(("vi", "en")):
+            return (f" — Facebook của tài khoản này đang dùng ngôn ngữ '{lang}': đổi sang Tiếng Việt hoặc English "
+                    "(Cài đặt Facebook › Ngôn ngữ) rồi đăng lại")
+    return ""
+
+
+def _wake_page(page) -> None:
+    """Cửa sổ hồ sơ đang thu nhỏ / bị che (người dùng tự mở): Chrome cho trang 'ngủ' -> Facebook đứng hình.
+    Đưa tab lên trước + giả lập đang được focus."""
+    with contextlib.suppress(Exception):
+        page.bring_to_front()
+    with contextlib.suppress(Exception):
+        page.context.new_cdp_session(page).send("Emulation.setFocusEmulationEnabled", {"enabled": True})
+
+
 def _close_push_prompt(page) -> bool:
     """Hộp 'Yêu cầu thông báo đẩy' (aria-modal, đo 2026-12-18): che cả trang -> mọi nút thành ẩn. Bấm Đóng."""
     closed = False
@@ -274,29 +318,63 @@ def _reel_uploading(page) -> bool:
         return False
 
 
-def match_post(posts: list[dict], text: str, since: int, strict: bool = False) -> str:
+LINK_WINDOW = 1800     # bài phải đăng trong [since - 5 phút, since + 30 phút]
+SKEW_BACK = 300
+
+_SKEW = 0.0             # giờ Facebook - giờ máy này (giây). Máy khác hay chạy nhanh / chậm vài phút -> dò link theo
+                        # giờ máy sẽ trượt khung thời gian của bài; đo từ header Date mỗi lần mở trang Facebook
+
+
+def _sync_clock(resp) -> None:
+    global _SKEW
+    with contextlib.suppress(Exception):
+        from email.utils import parsedate_to_datetime
+        s = parsedate_to_datetime(resp.headers["date"]).timestamp() - time.time()
+        _SKEW = s if abs(s) > 5 else 0.0
+
+
+def now() -> int:
+    """Giờ hiện tại theo đồng hồ Facebook (để so với giờ đăng bài Facebook trả về)."""
+    return int(time.time() + _SKEW)
+
+
+def match_post(posts: list[dict], text: str, since: int, strict: bool = False, skip=()) -> str:
     """Chọn link bài vừa đăng trong danh sách {url, title, created_at}.
-    - Bài phải đăng sau `since` (trừ 2 phút lệch giờ). Không có giờ đăng: chỉ nhận khi trùng chữ và không ở chế độ chặt.
-    - Có chữ: đầu nội dung phải trùng. Không chữ (chỉ ảnh/video): chỉ nhận bài mới nhất khi KHÔNG ở chế độ chặt.
+    - Bài phải đăng trong [since - 5 phút, since + 30 phút] (bài sau đó là bài khác của tool / của người khác).
+      Không có giờ đăng: chỉ nhận khi trùng chữ và không ở chế độ chặt.
+    - Có chữ: đầu nội dung phải trùng. Không chữ (chỉ ảnh/video): chỉ khi KHÔNG ở chế độ chặt.
+    - skip: link đã thuộc việc đăng khác -> không nhận lại.
+    Nhiều bài hợp lệ: lấy bài đăng sớm nhất sau `since` (bài vừa đăng), không lấy bài mới nhất.
     strict=True: đang xác nhận bài 'chưa rõ đã lên' -> thà không thấy còn hơn báo nhầm bài khác là đã đăng."""
     want = _norm(text)[:40]
+    hit, hit_t = "", 0
     for p in posts:
-        if not p.get("url"):
+        if not p.get("url") or p["url"] in skip:
             continue
         t = p.get("created_at") or 0
-        if t and t < since - 120:
+        if t and not (since - SKEW_BACK <= t <= since + LINK_WINDOW):
             continue
         if not t and (strict or not want):
             continue
         if not want:
-            return "" if strict else p["url"]
-        got = _norm(p.get("title") or "")
-        if got and (got.startswith(want[:30]) or want.startswith(got[:30])):
-            return p["url"]
-    return ""
+            if strict:
+                return ""
+        else:
+            got = _norm(p.get("title") or "")
+            if not (got and (got.startswith(want[:30]) or want.startswith(got[:30]))):
+                continue
+        if not t:
+            if not hit:
+                hit = p["url"]
+            continue
+        # ưu tiên bài đăng từ `since` trở đi (bài sớm nhất); bài trong 5 phút lệch giờ trước `since` chỉ là dự phòng
+        rank = (0, t) if t >= since else (1, -t)
+        if not hit_t or rank < hit_t:
+            hit, hit_t = p["url"], rank
+    return hit
 
 
-def _find_post_link(page, asset_id: str, text: str, since: int, strict: bool = False) -> str:
+def _find_post_link(page, asset_id: str, text: str, since: int, strict: bool = False, skip=()) -> str:
     """Mở bảng Đã đăng, tìm bài vừa đăng (cùng đầu nội dung, đăng sau `since`) -> link bài. Không thấy -> ""."""
     bodies: list[str] = []
 
@@ -311,7 +389,7 @@ def _find_post_link(page, asset_id: str, text: str, since: int, strict: bool = F
             page.wait_for_timeout(2500)
             scripts = page.evaluate("() => [...document.querySelectorAll('script[type=\"application/json\"]')]"
                                     ".map(s => s.textContent).filter(t => t.includes('FB_PAGE_POST'))")
-            url = match_post(parse_posts(list(bodies) + scripts), text, since, strict)
+            url = match_post(parse_posts(list(bodies) + scripts), text, since, strict, skip)
             if url:
                 return url
         return ""
@@ -338,13 +416,13 @@ def _wait_confirm(page, before: str, composer_part: str, log_dir: Path, stamp: s
         except Exception:       # noqa: BLE001
             continue
         # "Đang đăng bài viết…" = Facebook còn đang gửi: chưa được rời trang, chờ tới khi nó biến mất
-        if any(p in body for p in BUSY_PHRASES):
+        if any(p in body and p not in before for p in BUSY_PHRASES):
             busy_seen = True
             continue
         if any(p in body and p not in before for p in DONE_PHRASES):
             ok = True
             break
-        if busy_seen and not any(p in body for p in ERR_PHRASES):
+        if busy_seen and not any(p in body and p not in before for p in ERR_PHRASES):
             ok = True                       # vòng xoay đã tắt, không báo lỗi -> đã đăng xong
             break
         bad = next((p for p in ERR_PHRASES if p in body and p not in before), "")
@@ -363,21 +441,22 @@ def _wait_confirm(page, before: str, composer_part: str, log_dir: Path, stamp: s
                 done.last.click(timeout=5000)
                 page.wait_for_timeout(1000)
     if not ok:
-        if why:
-            raise PostError(f"Facebook báo: '{why}'", shot, kind="rejected")
+        if why:     # đã bấm Đăng: câu báo lỗi có thể đến từ chỗ khác trên trang -> để tool dò bài, không báo "chưa lên"
+            raise PostError(f"Facebook báo '{why}' sau khi bấm Đăng — chưa chắc bài đã lên", shot, kind="unsure")
         raise PostError("Bấm Đăng nhưng chưa thấy Facebook xác nhận — bài có thể đã lên (video xử lý chậm)", shot,
                         kind="unsure")
     return shot
 
 
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".webm", ".avi", ".mkv", ".3gp"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".heic", ".heif"}
 
 
 def reel_parts(files: list[Path]) -> tuple[Path, Path | None] | None:
     """Bài có đúng 1 video (+ tối đa 1 ảnh làm ảnh bìa) -> đăng Reel: trả (video, ảnh bìa). Khác -> None (bài thường)."""
     vids = [f for f in files if Path(f).suffix.lower() in VIDEO_EXT]
     pics = [f for f in files if Path(f).suffix.lower() not in VIDEO_EXT]
-    if len(vids) == 1 and len(pics) <= 1:
+    if len(vids) == 1 and len(pics) <= 1 and all(Path(f).suffix.lower() in IMAGE_EXT for f in pics):
         return Path(vids[0]), (Path(pics[0]) if pics else None)
     return None
 
@@ -409,7 +488,7 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
             clicked = False         # đã bấm Đăng/Chia sẻ chưa — sau đó mọi lỗi đều là "chưa chắc đã đăng"
             try:
                 on_step("Mở Business Suite › Tạo thước phim (Reel)")
-                page.goto(REELS.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
+                _sync_clock(page.goto(REELS.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS))
                 add = _btn(page, ("Thêm video", "Add video")).first
                 try:
                     _wait_ready(page, add, WAIT_MS)
@@ -491,7 +570,7 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
 
                 on_step("Bấm Chia sẻ")
                 before = page.inner_text("body").lower()
-                start = int(time.time())
+                start = now()
                 clicked = True
                 share.click()
                 shot = _wait_confirm(page, before, "/reels_composer", log_dir, stamp)
@@ -513,13 +592,13 @@ def publish_reel(acc: Path, asset_id: str, page_name: str, text: str, video: Pat
             ctx.close()
 
 
-def find_link(acc: Path, asset_id: str, text: str, since: int, strict: bool = False) -> str:
+def find_link(acc: Path, asset_id: str, text: str, since: int, strict: bool = False, skip=()) -> str:
     """Tìm lại link bài đã đăng (video: Facebook xử lý vài phút mới hiện trong mục Đã đăng). Chạy ẩn."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         ctx = browsers.attach(pw, acc, headless=True)
         try:
-            return _find_post_link(browsers.work_page(ctx), asset_id, text, since, strict)
+            return _find_post_link(browsers.work_page(ctx), asset_id, text, since, strict, skip)
         finally:
             ctx.close()
 
@@ -550,7 +629,8 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
             clicked = False         # đã bấm Đăng/Chia sẻ chưa — sau đó mọi lỗi đều là "chưa chắc đã đăng"
             try:
                 on_step("Mở Business Suite › Tạo bài viết")
-                page.goto(COMPOSER.format(asset_id=asset_id), wait_until="domcontentloaded", timeout=NAV_MS)
+                _sync_clock(page.goto(COMPOSER.format(asset_id=asset_id), wait_until="domcontentloaded",
+                                      timeout=NAV_MS))
                 add = _btn(page, L_ADD_MEDIA).first
                 try:
                     _wait_ready(page, add, WAIT_MS)
@@ -597,7 +677,7 @@ def publish(acc: Path, asset_id: str, page_name: str, text: str, files: list[Pat
 
                 on_step("Bấm Đăng")
                 before = page.inner_text("body").lower()
-                start = int(time.time())
+                start = now()
                 clicked = True
                 post_btn.click()
                 shot = _wait_confirm(page, before, "/composer", log_dir, stamp)
@@ -737,7 +817,7 @@ def _set_audience(page, want: str, log_dir, stamp, on_step) -> bool:
             raise _stuck(page, log_dir, stamp, step, "không bỏ tick được 'Đặt làm đối tượng mặc định' — dừng để "
                                                      "không đổi quyền riêng tư mặc định của tài khoản")
     done = pane.get_by_role("button", name=_names(L_DONE)).last
-    for _ in range(8):
+    for _ in range(30):         # máy chậm: nút Xong có khi > 4 s mới bấm được
         if _btn_ready(done):
             done.click()
             break
@@ -768,11 +848,23 @@ def _btn_ready(b) -> bool:
         return False
 
 
-def _dlg_uploading(dlg) -> bool:
+def _upload_s(files) -> float:
+    """Thời gian chờ tải lên theo dung lượng (mạng yếu: ~1.5 Mbps) — tối thiểu UPLOAD_S."""
+    mb = 0.0
+    for f in files:
+        with contextlib.suppress(OSError):
+            mb += Path(f).stat().st_size / 1e6
+    return max(UPLOAD_S, mb * 6)
+
+
+def _dlg_uploading(dlg, media: bool = True) -> bool:
+    """Đang tải ảnh/video? media=False (bài chỉ có chữ): vòng xoay không số % (xem trước link, gợi ý gắn thẻ…)
+    không tính là đang tải — trước đây làm bài có link kẹt trước nút Đăng khi mạng chậm."""
     try:
-        return dlg.evaluate("""d => [...d.querySelectorAll('[role=progressbar]')].some(e => {
+        return dlg.evaluate("""(d, media) => [...d.querySelectorAll('[role=progressbar]')].some(e => {
             const r = e.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return false;
-            const v = parseFloat(e.getAttribute('aria-valuenow')); return !(v >= 100); })""")
+            const raw = e.getAttribute('aria-valuenow'); if (raw === null) return media;
+            const v = parseFloat(raw); return !(v >= 100); })""", media)
     except Exception:       # noqa: BLE001
         return False
 
@@ -835,7 +927,7 @@ def parse_stories(texts: list[str]) -> list[dict]:
     return sorted((p for p in out.values() if p["url"]), key=lambda p: -p["created_at"])
 
 
-def _find_profile_link(page, uid: str, text: str, since: int, strict: bool = False) -> str:
+def _find_profile_link(page, uid: str, text: str, since: int, strict: bool = False, skip=()) -> str:
     """Mở tường của tài khoản, tìm bài vừa đăng (cùng đầu nội dung, đăng sau `since`) -> link. Không thấy -> ""."""
     bodies: list[str] = []
 
@@ -853,7 +945,7 @@ def _find_profile_link(page, uid: str, text: str, since: int, strict: bool = Fal
                     page.mouse.wheel(0, 1600)       # tải thêm vài bài
             scripts = page.evaluate("() => [...document.querySelectorAll('script[type=\"application/json\"]')]"
                                     ".map(s => s.textContent).filter(t => t.includes('\"Story\"'))")
-            url = match_post(parse_stories(list(bodies) + scripts), text, since, strict)
+            url = match_post(parse_stories(list(bodies) + scripts), text, since, strict, skip)
             if url:
                 return url
         return ""
@@ -862,13 +954,13 @@ def _find_profile_link(page, uid: str, text: str, since: int, strict: bool = Fal
             page.remove_listener("response", on_resp)
 
 
-def find_profile_link(acc: Path, uid: str, text: str, since: int, strict: bool = False) -> str:
+def find_profile_link(acc: Path, uid: str, text: str, since: int, strict: bool = False, skip=()) -> str:
     """Tìm lại link bài đã đăng trên trang cá nhân (video xử lý chậm / chưa rõ đã lên). Chạy ẩn."""
     from playwright.sync_api import sync_playwright
     with sync_playwright() as pw:
         ctx = browsers.attach(pw, acc, headless=True)
         try:
-            return _find_profile_link(browsers.work_page(ctx), uid, text, since, strict)
+            return _find_profile_link(browsers.work_page(ctx), uid, text, since, strict, skip)
         finally:
             ctx.close()
 
@@ -909,7 +1001,8 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
             clicked = False
             try:
                 on_step("Mở Facebook › Tạo bài viết (trang cá nhân)")
-                page.goto(HOME, wait_until="domcontentloaded", timeout=NAV_MS)
+                _sync_clock(page.goto(HOME, wait_until="domcontentloaded", timeout=NAV_MS))
+                _wake_page(page)
                 opener = page.get_by_role("button", name=L_WHATS_ON).first
                 try:
                     _wait_ready(page, opener, WAIT_MS)
@@ -920,17 +1013,25 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                     opener = page.get_by_text(L_WHATS_ON).first
                     if not opener.count():
                         raise _stuck(page, log_dir, stamp, "Mở ô Tạo bài viết",
-                                     "không thấy ô 'Bạn đang nghĩ gì?' trên trang chủ") from e
+                                     "không thấy ô 'Bạn đang nghĩ gì?' trên trang chủ" + _lang_hint(page)) from e
                 page.wait_for_timeout(1500)
                 if _as_self(ctx, uid):
                     raise PostError(_as_self(ctx, uid) + " — dừng để tránh đăng nhầm.", kind="page")
-                opener.click()
+                _dismiss_overlays(page)
+                _close_push_prompt(page)
+                try:
+                    opener.click(timeout=20_000)
+                except Exception:       # noqa: BLE001 — có hộp che: đóng rồi bấm lại 1 lần
+                    _dismiss_overlays(page)
+                    _close_push_prompt(page)
+                    opener.click(timeout=30_000)
                 dlg = _composer(page)
                 try:
                     dlg.wait_for(state="visible", timeout=60_000)
                 except Exception as e:
                     raise _stuck(page, log_dir, stamp, "Mở ô Tạo bài viết", "hộp Tạo bài viết không mở") from e
                 page.wait_for_timeout(1500)
+                _dismiss_overlays(page)
                 aud_ok = not privacy or _set_audience(page, privacy, log_dir, stamp, on_step)
 
                 if text.strip():
@@ -959,14 +1060,17 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                 on_step("Chờ Facebook xử lý")
                 post_btn = dlg.get_by_role("button", name=_names(L_POST)).last
                 nxt = dlg.get_by_role("button", name=_names(L_NEXT)).last
-                deadline, calm, went_next = time.time() + (UPLOAD_S if files else 60), 0, False
+                deadline, calm, went_next = time.time() + (_upload_s(files) if files else 180), 0, False
                 while time.time() < deadline:
-                    busy = _dlg_uploading(dlg)
+                    busy = _dlg_uploading(dlg, media=bool(files))
                     if not busy and not went_next and not _btn_ready(post_btn) and _btn_ready(nxt):
                         on_step("Sang bước tiếp")        # bản Facebook có bước 'Tiếp' (cài đặt bài) trước 'Đăng'
                         nxt.click()
                         went_next = True
                         page.wait_for_timeout(2500)
+                        step2 = page.locator('[role="dialog"]:visible').filter(
+                            has=page.get_by_role("button", name=_names(L_POST))).last
+                        post_btn = step2.get_by_role("button", name=_names(L_POST)).last
                         if not aud_ok:              # bản có bước 'Tiếp': nút đối tượng nằm ở khung Cài đặt bài viết
                             aud_ok = _set_audience(page, privacy, log_dir, stamp, on_step)
                         continue
@@ -987,7 +1091,19 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                     return {"status": "dry_run", "url": "", "shot": shot}
 
                 on_step("Bấm Đăng")
-                start = int(time.time())
+                if went_next:       # sau 'Tiếp' hộp đang hiện là khung Cài đặt bài (không có ô soạn chữ)
+                    dlg = page.locator('[role="dialog"]:visible').filter(
+                        has=page.get_by_role("button", name=_names(L_POST))).last
+                _dismiss_overlays(page)
+                try:                # giữ đúng phần tử hộp đang đăng: hộp khác bật lên không làm tưởng hộp này chưa đóng
+                    dlg_el = dlg.element_handle(timeout=5000)
+                except Exception:       # noqa: BLE001
+                    dlg_el = None
+                try:
+                    before = dlg.inner_text(timeout=5000).lower()   # chữ bài viết: không được coi là câu báo của Facebook
+                except Exception:       # noqa: BLE001
+                    before = text.lower()
+                start = now()
                 clicked = True
                 post_btn.click()
                 ok, why = False, ""
@@ -999,7 +1115,10 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                                         "chưa chắc đã đăng, kiểm tra trang cá nhân",
                                         _shot(page, log_dir, stamp, "after"), kind="unsure")
                     try:
-                        gone = not dlg.count() or not dlg.is_visible()
+                        if dlg_el is not None:
+                            gone = not dlg_el.evaluate("e => e.isConnected && e.getClientRects().length > 0")
+                        else:
+                            gone = not dlg.count() or not dlg.is_visible()
                     except Exception:       # noqa: BLE001
                         gone = True
                     if gone:
@@ -1009,16 +1128,17 @@ def publish_profile(acc: Path, uid: str, name: str, text: str, files: list[Path]
                         body = dlg.inner_text(timeout=3000).lower()
                     except Exception:       # noqa: BLE001
                         continue
-                    if any(p in body for p in BUSY_PHRASES) or "đang đăng" in body:
+                    if any(p in body and p not in before for p in BUSY_PHRASES + ("đang đăng…", "đang đăng...")):
                         continue
-                    bad = next((p for p in ERR_PHRASES if p in body), "")
+                    bad = next((p for p in ERR_PHRASES if p in body and p not in before), "")
                     if bad:
                         why = bad
                         break
                 shot = _shot(page, log_dir, stamp, "done" if ok else "after")
                 if not ok:
-                    if why:
-                        raise PostError(f"Facebook báo: '{why}'", shot, kind="rejected")
+                    if why:     # đã bấm Đăng -> không khẳng định bài chưa lên; để tool dò bài
+                        raise PostError(f"Facebook báo '{why}' sau khi bấm Đăng — chưa chắc bài đã lên", shot,
+                                        kind="unsure")
                     raise PostError("Bấm Đăng nhưng hộp Tạo bài viết chưa đóng — bài có thể đã lên", shot,
                                     kind="unsure")
                 page.wait_for_timeout(3000)

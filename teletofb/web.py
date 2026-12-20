@@ -70,7 +70,7 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
                 "api_login": dict(worker.api_login_state),
                 "engine": {**browsers.engine_state, "installed": browsers.engine_installed()},
                 "counts": st.counts(), "now": int(time.time()), "autostart": desktop.autostart_enabled(),
-                "alerts": list(wk._alerts.values()), "recent": st.recent_jobs(6), "version": VERSION,
+                "alerts": list(wk._alerts.values()), "events": wk.events[-10:], "inbox": st.recent_inbox(8), "recent": st.recent_jobs(6), "version": VERSION,
                 "update": updates.snapshot(),
                 "done_today": st.done_since(time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1)))}
 
@@ -86,7 +86,7 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
                 return "Đang đăng một bài — chờ đăng xong rồi cập nhật"
             return ""
         try:
-            updates.start_update(busy, wk.stop.set)
+            updates.start_update(busy, wk)
         except ValueError as e:
             raise HTTPException(400, str(e)) from None
         return updates.snapshot()
@@ -198,12 +198,22 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
             if v and not re.fullmatch(r"\d+:-?\d+", v):
                 raise HTTPException(400, "Chat nhận cảnh báo không hợp lệ")
             upd["alert_chat"] = v
-        for k in ("auto_post", "strip_links", "show_browser", "skip_old", "video_as_reel", "close_to_tray"):
+        if "tg_proxy" in b:
+            try:
+                upd["tg_proxy"] = tg.proxy_url(str(b["tg_proxy"] or ""))[:300]
+            except ValueError as e:
+                raise HTTPException(400, str(e)) from None
+        for k in ("auto_post", "strip_links", "show_browser", "skip_old", "video_as_reel", "close_to_tray",
+                  "keep_awake", "desktop_notify"):
             if k in b:
                 upd[k] = bool(b[k])
         for k, lo, hi in (("interval_min", 0.0, 1440.0), ("merge_sec", 0.0, 3600.0)):
             if k in b:
-                upd[k] = max(lo, min(hi, float(b[k] or 0)))
+                try:
+                    v = float(b[k] or 0)
+                except (TypeError, ValueError):
+                    raise HTTPException(400, "Giá trị phải là số") from None
+                upd[k] = max(lo, min(hi, v)) if v == v else lo        # v != v: NaN
         if "profile_privacy" in b:
             v = str(b["profile_privacy"] or "")
             if v and v not in ("public", "friends", "only_me"):
@@ -222,7 +232,10 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
                 raise HTTPException(400, "API Hash phải là chuỗi 32 ký tự (0-9, a-f)")
             upd["tg_api_hash"] = v
         if "page_ids" in b:
-            upd["page_ids"] = [int(x) for x in b["page_ids"] or []]
+            try:
+                upd["page_ids"] = [int(x) for x in b["page_ids"] or []]
+            except (TypeError, ValueError):
+                raise HTTPException(400, "Danh sách nơi đăng không hợp lệ") from None
         st.set(**upd)
         return {"ok": True}
 
@@ -393,10 +406,11 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
     @app.post("/api/posts/{pid}/skip")
     def skip(pid: int):
         _post_or_404(pid)
-        if st.q("SELECT 1 FROM jobs WHERE post_id=? AND status='running' AND dry=0", (pid,)):
-            raise HTTPException(400, "Bài đang được đăng — chờ xong rồi mới bỏ qua được")
-        st.update_post(pid, status="skipped")
-        st.x("UPDATE jobs SET status='cancelled' WHERE post_id=? AND status='queued'", (pid,))
+        with st.lock:       # huỷ việc chờ trước, rồi mới xem có việc đang chạy (luồng đăng nhận việc cùng lúc)
+            st.x("UPDATE jobs SET status='cancelled' WHERE post_id=? AND status='queued'", (pid,))
+            if st.q("SELECT 1 FROM jobs WHERE post_id=? AND status='running' AND dry=0", (pid,)):
+                raise HTTPException(400, "Bài đang được đăng — các nơi đăng còn lại đã huỷ; chờ xong rồi bỏ qua")
+            st.update_post(pid, status="skipped")
         return {"ok": True}
 
     @app.post("/api/posts/{pid}/unskip")
@@ -460,10 +474,9 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
 
     @app.post("/api/jobs/{jid}/cancel")
     def cancel(jid: int):
-        j = st.job(jid)
-        if not j or j["status"] != "queued":
+        if not st.x("UPDATE jobs SET status='cancelled', updated_at=? WHERE id=? AND status='queued'",
+                    (int(time.time()), jid)).rowcount:
             raise HTTPException(400, "Chỉ huỷ được việc đang chờ")
-        st.update_job(jid, status="cancelled")
         return {"ok": True}
 
     @app.get("/media/{rel:path}")
@@ -472,6 +485,14 @@ def create(st: Store, wk: worker.Worker) -> FastAPI:
         if MEDIA.resolve() not in f.parents or not f.is_file():
             raise HTTPException(404)
         return FileResponse(f)
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return FileResponse(STATIC / "icon.ico", media_type="image/x-icon", headers={"Cache-Control": "max-age=86400"})
+
+    @app.get("/static/icon.png")
+    def icon_png():
+        return FileResponse(STATIC / "icon.png", media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
     @app.get("/static/fonts/{name}")
     def font(name: str):

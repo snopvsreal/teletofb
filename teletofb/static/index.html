@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>teletofb</title>
+<link rel="icon" type="image/png" href="/static/icon.png">
 <style>
 /* teletofb — cùng giao diện với dytool 0.11 ("Bàn làm việc yên tĩnh", bố cục kiểu Claude): menu nằm thẳng trên nền ấm,
    mục đang mở là khối trắng có vạch xanh mòng két; trang là 1 tấm trắng có viền; thanh trên 44px có thu menu + ‹ ›;
@@ -368,6 +369,19 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
 .tl-row .tx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:550}
 .tl-row .tx small{display:block;color:var(--t3);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tl-row .st{font-size:12.5px;font-weight:600;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.tl-row .st.as-link{background:none;border:0;padding:0;cursor:pointer;font:inherit;font-size:12.5px;font-weight:600}
+.tl-row .src-bot{color:var(--primary-text);font-weight:600}
+.tl-row.fresh{background:var(--primary-tint);margin:0 -20px;padding-left:20px;padding-right:20px;box-shadow:inset 3px 0 0 var(--primary)}
+/* thẻ thông báo: bài mới từ Telegram / đã đăng / lỗi (góc dưới phải, chồng nhau, tự ẩn) */
+.notes{position:fixed;right:20px;bottom:44px;display:flex;flex-direction:column-reverse;gap:8px;z-index:60;width:min(380px,calc(100vw - 40px));pointer-events:none}
+.note{pointer-events:auto;display:flex;gap:12px;align-items:flex-start;padding:12px 14px;background:var(--raised);border:1px solid var(--line);
+  box-shadow:0 10px 30px #0002;border-left:3px solid var(--primary);cursor:pointer;animation:noteIn .18s ease-out}
+.note.done{border-left-color:var(--green,#16a34a)}.note.error{border-left-color:var(--red)}
+.note .tx{flex:1;min-width:0}.note b{display:block;font-size:14px}
+.note small{display:block;color:var(--t2);font-size:12.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.note .x{background:none;border:0;color:var(--t3);cursor:pointer;font-size:16px;line-height:1;padding:0 2px}
+@keyframes noteIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.note{animation:none}}
 .st.ok{color:var(--ok-text)}.st.err{color:var(--err-text)}.st.wait{color:var(--warn-text)}.st.run{color:var(--primary-text)}
 .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .ctl{display:flex;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}
@@ -430,6 +444,10 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
       <div>
         <div class="sec-h"><h2>Chờ duyệt</h2><span class="count" id="hPendN">0</span><div class="grow"></div><button class="link" data-posts="pending">Xem tất cả</button></div>
         <div id="homePending"></div>
+        <div class="section">
+          <div class="sec-h"><h2>Tin vừa nhận từ Telegram</h2><div class="grow"></div><button class="link" data-tabgo="logs">Nhật ký</button></div>
+          <div class="card" style="padding:14px 20px"><div class="tl" id="homeInbox"></div></div>
+        </div>
         <div class="section">
           <div class="sec-h"><h2>Hoạt động gần đây</h2><div class="grow"></div><button class="link" data-posts="all">Xem tất cả bài</button></div>
           <div class="card" style="padding:14px 20px"><div class="tl" id="homeRecent"></div></div>
@@ -511,8 +529,8 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
               <span class="hint">Bật: bài mới nhận từ bot tự vào hàng đăng lên nơi đăng của bot (bài đang chờ duyệt từ trước không tự đăng).</span></div></div>
           <div class="set-row"><div class="set-label"><b>Quyền riêng tư trang cá nhân</b><small>Ai được xem bài tool đăng lên trang cá nhân.</small></div>
             <div class="ctl-line"><select id="profile_privacy" style="width:220px">
-                <option value="">Giữ như Facebook đang chọn</option><option value="public">Công khai</option>
-                <option value="friends">Bạn bè</option><option value="only_me">Chỉ mình tôi</option></select>
+                <option value="public">Công khai (mặc định)</option><option value="friends">Bạn bè</option>
+                <option value="only_me">Chỉ mình tôi</option><option value="">Giữ như Facebook đang chọn</option></select>
               <span class="hint">Chỉ áp dụng cho bài đăng, không đổi đối tượng mặc định của tài khoản. Không đặt được thì tool dừng, không đăng bài.</span></div></div>
           <div class="set-row"><div class="set-label"><b>Bài có video: đăng thành Reel</b><small>Chỉ áp dụng cho Fanpage.</small></div>
             <div class="ctl-line"><label class="sw"><input type="checkbox" id="video_as_reel"><span></span></label>
@@ -540,6 +558,12 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
             <div class="ctl-line"><label class="sw"><input type="checkbox" id="close_to_tray"><span></span></label><span class="hint">Bấm ✕ chỉ ẩn xuống khay — tool vẫn nhận và đăng bài. Tắt hẳn: chuột phải biểu tượng teletofb › Thoát hẳn.</span></div></div>
           <div class="set-row"><div class="set-label"><b>Tự chạy khi bật máy</b></div>
             <div class="ctl-line"><label class="sw"><input type="checkbox" id="autostart"><span></span></label><span class="hint">Mở máy là teletofb chạy ngầm ở khay. Máy phải bật và có mạng thì bài mới được đăng.</span></div></div>
+          <div class="set-row"><div class="set-label"><b>Thông báo khi có bài</b></div>
+            <div class="ctl-line"><label class="sw"><input type="checkbox" id="desktop_notify"><span></span></label><span class="hint">Thông báo góc màn hình Windows + nháy nút teletofb trên taskbar khi nhận bài mới từ Telegram, đăng xong hoặc lỗi — cả khi app đang ẩn ở khay.</span></div></div>
+          <div class="set-row"><div class="set-label"><b>Giữ máy không ngủ</b></div>
+            <div class="ctl-line"><label class="sw"><input type="checkbox" id="keep_awake"><span></span></label><span class="hint">Khi teletofb đang chạy, Windows không tự ngủ lúc để yên (màn hình vẫn tắt được). Máy ngủ là không nhận / đăng bài.</span></div></div>
+          <div class="set-row"><div class="set-label"><b>Proxy cho Telegram</b><small>Khi nhà mạng chặn Telegram.</small></div>
+            <div class="ctl-line"><input id="tg_proxy" placeholder="host:cổng" style="width:260px" autocomplete="off" spellcheck="false"><span class="hint">Để trống: dùng proxy của Windows nếu có. Dạng http://user:mật-khẩu@host:cổng cũng được.</span></div></div>
         </div>
       </div>
 
@@ -575,12 +599,32 @@ label.ck small{display:block;color:var(--t3);font-size:12.5px;line-height:18px}
   <button type="button" data-win="close" class="close" title="Đóng — teletofb vẫn chạy ở khay hệ thống" aria-label="Đóng"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="m.5.5 9 9M9.5.5l-9 9"/></svg></button>
 </div>
 <div class="toast" id="toast"></div>
+<div class="notes" id="notes" aria-live="polite"></div>
 
 <script>
 const SESSION = "__SESSION__";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 let S = null, POSTS = [], filter = "pending", lastSig = "", tab = "home", HOMEP = [];
+// thẻ thông báo: chỉ hiện sự kiện xảy ra sau khi mở giao diện (lần đầu tải: ghi nhận, không hiện lại chuyện cũ)
+let EV_SEQ = null;
+function showEvents(evs){
+  const top = evs.reduce((m, e) => Math.max(m, e.seq), 0);
+  if(EV_SEQ === null || top < EV_SEQ){ EV_SEQ = top; return; }     // lần đầu / app vừa khởi động lại
+  evs.filter(e => e.seq > EV_SEQ).forEach(addNote);
+  EV_SEQ = top;
+}
+function addNote(e){
+  const box = $("#notes"), n = document.createElement("div");
+  n.className = "note " + e.kind;
+  n.innerHTML = `<div class="tx"><b>${esc(e.title)}</b>${e.body ? `<small>${esc(e.body)}</small>` : ""}</div><button class="x" aria-label="Đóng thông báo">×</button>`;
+  const close = () => n.remove();
+  n.querySelector(".x").onclick = ev => { ev.stopPropagation(); close(); };
+  n.onclick = () => { close(); const t = document.querySelector('[data-tab="home"]'); if(t) t.click(); };
+  box.appendChild(n);
+  while(box.children.length > 4) box.firstChild.remove();
+  setTimeout(close, e.kind === "error" ? 20000 : 9000);
+}
 
 function toast(msg, ms=3000){ const t=$("#toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("on"), ms); }
 async function api(path, body){
@@ -666,6 +710,16 @@ async function renderHome(issues){
         <div class="ac"><button class="b sm p" data-hpost="${p.id}" ${p.targets.length ? "" : "disabled title='Bot của bài này chưa gắn nơi đăng'"}>Đăng</button>
         <button class="b sm d" data-hskip="${p.id}">Bỏ qua</button></div></div></div>`; }).join("")}</div>` +
     (np > HOMEP.length ? `<p class="hint" style="margin:10px 0 0">Còn ${np - HOMEP.length} bài nữa — <button class="link" data-posts="pending">xem, sửa chữ trước khi đăng</button></p>` : ""));
+  // tin vừa nhận: bot nào nhận tin gì, từ nhóm nào, bài đang ở bước nào
+  const STG = {collecting:["Đang gom tin","run"],pending:["Chờ duyệt","wait"],posting:["Đang chờ đăng","run"],
+    done:["Đã đăng","ok"],failed:["Lỗi","err"],unsure:["Cần kiểm tra","wait"],skipped:["Đã bỏ qua",""]};
+  setHTML($("#homeInbox"), !(S.inbox||[]).length ? `<div class="empty" style="padding:14px">Chưa nhận tin nào. Gửi / chuyển tiếp bài vào nhóm có bot — tin sẽ hiện ở đây ngay.</div>` :
+    S.inbox.map(p => { const [l, cl] = STG[p.stage] || [p.stage, ""], fresh = Date.now()/1000 - p.created_at < 600;
+      const what = [p.photos ? p.photos + " ảnh" : "", p.videos ? p.videos + " video" : "", p.msgs > 1 ? p.msgs + " tin gộp" : ""].filter(Boolean).join(" · ");
+      return `<div class="tl-row${fresh ? " fresh" : ""}"><span class="tl-time" title="${fmtTime(p.created_at)}">${isToday(p.created_at) ? hhmm(p.created_at) : fmtTime(p.created_at).split(" ")[1] || ""}</span>
+        <div class="tx"><div>${esc(p.text) || "<i>(chỉ có ảnh/video)</i>"}</div>
+        <small><b class="src-bot">${p.bot ? "@" + esc(p.bot) : "bot đã xoá"}</b> ← ${esc(p.chat_title) || "?"}${what ? " · " + what : ""} · bài #${p.id}</small></div>
+        <button class="st ${cl} as-link" data-posts="${p.stage === "posting" ? "posting" : p.stage === "unsure" ? "check" : p.stage}">${l}</button></div>`; }).join(""));
   // hoạt động gần đây: dòng thời gian
   const R = {done:["Đã đăng","ok"],failed:["Lỗi","err"],unsure:["Cần kiểm tra","wait"],running:["Đang đăng","run"]};
   setHTML($("#homeRecent"), !S.recent.length ? `<div class="empty" style="padding:14px">Chưa đăng bài nào.</div>` :
@@ -875,7 +929,8 @@ let optsDrawn = false;
 function renderSettings(){
   const s = S.settings;
   if(!optsDrawn){
-    ["auto_post","strip_links","show_browser","skip_old","video_as_reel","close_to_tray"].forEach(k => $("#"+k).checked = !!s[k]);
+    ["auto_post","strip_links","show_browser","skip_old","video_as_reel","close_to_tray","keep_awake","desktop_notify"].forEach(k => $("#"+k).checked = !!s[k]);
+    if(document.activeElement !== $("#tg_proxy")) $("#tg_proxy").value = s.tg_proxy || "";
     $("#interval_min").value = s.interval_min; $("#merge_sec").value = s.merge_sec; $("#template").value = s.template;
     $("#profile_privacy").value = s.profile_privacy || "";
     optsDrawn = true;
@@ -1070,7 +1125,11 @@ $("#token").onkeydown = e => { if(e.key === "Enter") $("#addBot").click(); };
 const OPT_MSG = {auto_post: v => v ? "Đã bật tự động đăng bài mới" : "Đã tắt tự động đăng — bài mới chờ duyệt",
   strip_links: () => "Đã lưu", show_browser: () => "Đã lưu", skip_old: () => "Đã lưu",
   video_as_reel: v => v ? "Bài có video sẽ đăng thành Reel" : "Bài có video sẽ đăng như bài viết thường",
-  close_to_tray: v => v ? "Đóng cửa sổ: tool vẫn chạy nền ở khay" : "Đóng cửa sổ: tắt hẳn tool"};
+  close_to_tray: v => v ? "Đóng cửa sổ: tool vẫn chạy nền ở khay" : "Đóng cửa sổ: tắt hẳn tool",
+  keep_awake: v => v ? "Máy sẽ không tự ngủ khi teletofb chạy" : "Đã trả lại chế độ ngủ bình thường của Windows",
+  desktop_notify: v => v ? "Sẽ báo góc màn hình khi có bài mới" : "Đã tắt thông báo Windows (trong app vẫn hiện)"};
+$("#tg_proxy").onchange = e => act(()=>api("/api/settings", {tg_proxy: e.target.value}),
+  e.target.value.trim() ? "Đã lưu proxy — bot sẽ kết nối Telegram qua proxy" : "Đã bỏ proxy Telegram");
 $("#autostart").onchange = e => act(()=>api("/api/autostart", {on: e.target.checked}),
   e.target.checked ? "Đã bật tự chạy khi bật máy" : "Đã tắt tự chạy khi bật máy");
 $("#alert_chat").onchange = e => act(()=>api("/api/settings", {alert_chat: e.target.value}),
@@ -1211,6 +1270,7 @@ document.addEventListener("click", e => {
 async function refresh(force){
   try {
     S = await api("/api/state");
+    showEvents(S.events || []);
     const w = S.worker, s = S.settings, e = S.engine;
     const err = S.bots.some(x => x.error);
     const live = S.bots.filter(x => x.enabled);

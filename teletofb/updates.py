@@ -6,6 +6,7 @@ Chỉ cập nhật khi app chạy từ chỗ bộ cài đặt (%LOCALAPPDATA%\\t
 Không cập nhật khi đang đăng thật một bài (bị tắt giữa chừng = bài "chưa rõ đã lên")."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -134,7 +135,9 @@ def extract(exe: Path, stage: Path) -> Path:
     import shutil
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
-    subprocess.run([str(exe), "/Q", "/C", f"/T:{stage}"], timeout=180, creationflags=0x08000000)  # CREATE_NO_WINDOW
+    # chuỗi lệnh tự ghép: đường dẫn có dấu cách thì phải là /T:"C:\a b" (subprocess sẽ bọc cả "/T:C:\a b" -> IExpress
+    # không nhận ra tham số)
+    subprocess.run(f'"{exe}" /Q /C /T:"{stage}"', timeout=180, creationflags=0x08000000)  # CREATE_NO_WINDOW
     for _ in range(60):         # IExpress có thể trả về trước khi ghi xong file
         if (stage / "install.cmd").exists() and (stage / "payload.zip").exists():
             return stage
@@ -153,9 +156,25 @@ def launch(stage: Path, env: dict | None = None) -> subprocess.Popen:
         return subprocess.Popen(["cmd", "/c", str(stage / "install.cmd")], creationflags=flags, **args)
 
 
-def start_update(busy: callable, before_launch: callable) -> None:
+WAIT_POST_S = 20 * 60        # đang đăng dở 1 bài: chờ tối đa ngần này rồi mới cài
+
+
+def _clean_old(d: Path, keep: str) -> None:
+    """Xoá bộ cài / thư mục giải nén của các lần cập nhật trước (không thì data\\updates lớn dần)."""
+    import shutil
+    for p in d.iterdir():
+        if keep in p.name:
+            continue
+        if p.is_dir() and p.name.startswith("stage-"):
+            shutil.rmtree(p, ignore_errors=True)
+        elif p.name.startswith("teletofb-setup") and p.suffix in (".exe", ".part"):
+            p.unlink(missing_ok=True)
+
+
+def start_update(busy: callable, wk) -> None:
     """Tải + kiểm tra + chạy bộ cài ở luồng nền. busy() -> lý do không cập nhật được lúc này ("" = được).
-    before_launch(): dừng worker để không bắt đầu bài mới trong lúc bộ cài tắt app."""
+    wk (Worker): trước khi cài thì tạm dừng nhận việc đăng mới và chờ bài đang đăng xong (bộ cài tắt app — tắt giữa
+    lúc đăng = bài "chưa rõ đã lên"). Lỗi ở bất kỳ bước nào -> cho đăng tiếp như cũ."""
     snap = snapshot()
     info = snap["latest"]
     if not snap["can_update"]:
@@ -164,27 +183,38 @@ def start_update(busy: callable, before_launch: callable) -> None:
         raise ValueError("Đang dùng bản mới nhất")
     if not info.get("sha256"):
         raise ValueError("Bản phát hành không có mã SHA256 để kiểm tra file — cập nhật bằng tay ở trang GitHub")
-    if state["job"] in ("downloading", "installing"):
-        raise ValueError("Đang cập nhật")
-    why = busy()
-    if why:
-        raise ValueError(why)
-    state.update(job="downloading", msg=f"Đang tải bản {info['version']}…", pct=0)
+    with _lock:                 # bấm 2 lần liền -> chỉ 1 luồng cập nhật
+        if state["job"] in ("downloading", "installing"):
+            raise ValueError("Đang cập nhật")
+        why = busy()
+        if why:
+            raise ValueError(why)
+        state.update(job="downloading", msg=f"Đang tải bản {info['version']}…", pct=0)
 
     def run():
+        paused = False
         try:
             d = ROOT / "data" / "updates"
             d.mkdir(parents=True, exist_ok=True)
+            with contextlib.suppress(OSError):
+                _clean_old(d, info["version"])
             exe = d / f"teletofb-setup-{info['version']}.exe"
             _download(info, exe)
-            why2 = busy()
-            if why2:
-                raise RuntimeError(why2)
             stage = extract(exe, d / f"stage-{info['version']}")
+            wk.pause_posting()
+            paused = True
+            end = time.time() + WAIT_POST_S
+            while wk.posting_now():
+                if time.time() > end:
+                    raise RuntimeError("bài đang đăng chưa xong sau 20 phút — thử cập nhật lại sau")
+                state.update(job="downloading", msg="Chờ đăng xong bài đang đăng rồi cài…", pct=None)
+                time.sleep(3)
             state.update(job="installing", msg=f"Đang cài bản {info['version']} — app sẽ tự mở lại", pct=None)
-            before_launch()
             launch(stage)
+            wk.stop.set()           # bộ cài sắp tắt app: không nhận thêm tin / việc
         except Exception as e:  # noqa: BLE001
+            if paused:
+                wk.resume_posting()
             state.update(job="error", msg=f"Cập nhật lỗi: {e}"[:300], pct=None)
 
     threading.Thread(target=run, daemon=True, name="update").start()

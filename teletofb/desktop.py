@@ -3,6 +3,7 @@
 - Tự chạy: 1 file .vbs trong thư mục Startup của tài khoản Windows (không cần quyền admin, xoá là hết)."""
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import time
@@ -12,8 +13,30 @@ ROOT = Path(__file__).resolve().parent.parent
 STARTUP = Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / \
     "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 LAUNCHER = STARTUP / "teletofb.vbs"
+ICON_ICO = Path(__file__).resolve().parent / "static" / "icon.ico"      # vẽ bằng installer/make_icon.py
+ICON_PNG = ICON_ICO.with_suffix(".png")
 
 show_hook = None        # hàm hiện cửa sổ app (đặt khi chạy cửa sổ riêng) — dùng khi mở app lần 2
+HWND = 0                # cửa sổ app (để nháy nút trên taskbar khi có bài mới)
+
+
+def flash_taskbar() -> None:
+    """Nháy nút teletofb trên taskbar (như tin nhắn mới) tới khi người dùng mở cửa sổ. Cửa sổ đang ẩn / đang xem
+    thì thôi."""
+    if sys.platform != "win32" or not HWND:
+        return
+    with contextlib.suppress(Exception):
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        if not u.IsWindowVisible(HWND) or u.GetForegroundWindow() == HWND:
+            return
+
+        class FLASHWINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("hwnd", wintypes.HWND), ("dwFlags", wintypes.DWORD),
+                        ("uCount", wintypes.UINT), ("dwTimeout", wintypes.DWORD)]
+        fi = FLASHWINFO(ctypes.sizeof(FLASHWINFO), HWND, 0x3 | 0xC, 0, 0)    # FLASHW_ALL | FLASHW_TIMERNOFG
+        u.FlashWindowEx(ctypes.byref(fi))
 
 
 def _pythonw() -> Path:
@@ -38,23 +61,83 @@ def set_autostart(on: bool) -> None:
         f's.Run """{_pythonw()}"" -m teletofb --tray", 0, False\r\n', encoding="utf-16")
 
 
+def installed_copy() -> bool:
+    """Bản đã cài bằng bộ cài (%LOCALAPPDATA%\\teletofb), không phải bản chạy từ mã nguồn."""
+    base = os.environ.get("LOCALAPPDATA")
+    try:
+        return bool(base) and ROOT.resolve() == (Path(base) / "teletofb").resolve()
+    except OSError:
+        return False
+
+
+def autostart_first_run(st) -> None:
+    """Lần đầu chạy bản đã cài: bật Tự chạy khi bật máy (tool phải chạy thì mới nhận được tin Telegram — Telegram chỉ
+    giữ tin 24 giờ). Chỉ làm 1 lần: người dùng tắt đi thì giữ nguyên."""
+    if st.get("autostart_init") or not installed_copy() or sys.platform != "win32":
+        return
+    st.set(autostart_init=True)
+    if not autostart_enabled():
+        try:
+            set_autostart(True)
+            st.log("Đã bật Tự chạy khi bật máy — teletofb chạy ngầm ở khay để không lỡ tin Telegram "
+                   "(tắt ở Cài đặt nếu không muốn)")
+        except OSError as e:
+            print("Không bật được tự chạy:", e, flush=True)
+
+
 def _icon_image():
-    from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.ellipse((2, 2, 62, 62), fill=(37, 99, 235, 255))
-    d.polygon([(16, 30), (48, 16), (40, 48), (32, 38), (26, 44), (27, 35)], fill=(255, 255, 255, 255))
-    return img
+    from PIL import Image
+    try:
+        return Image.open(ICON_PNG).convert("RGBA").resize((64, 64), Image.LANCZOS)
+    except OSError:             # thiếu file icon: ô xanh thương hiệu cho khỏi trống
+        return Image.new("RGBA", (64, 64), (15, 118, 110, 255))
 
 
-def start_tray(on_show, on_quit):
-    """Biểu tượng khay (chạy luồng riêng). Không có pystray / lỗi -> None (đóng cửa sổ thì thoát như cũ)."""
+def set_window_icon(form) -> None:
+    """Icon teletofb cho cửa sổ + taskbar (mặc định WinForms lấy icon của pythonw.exe). Gọi trên luồng giao diện."""
+    try:
+        from System.Drawing import Icon
+        if ICON_ICO.is_file():
+            form.Icon = Icon(str(ICON_ICO))
+    except Exception as e:      # noqa: BLE001
+        print("Không đặt được icon cửa sổ:", e, flush=True)
+
+
+def start_tray(on_show, on_quit, status=None):
+    """Biểu tượng khay (chạy luồng riêng). Không có pystray / lỗi -> None (đóng cửa sổ thì thoát như cũ).
+    status(): 1 dòng tình trạng (bot nhận tin, bài chờ đăng…) — hiện khi rê chuột và ở đầu menu, cập nhật 15 s/lần."""
     try:
         import pystray
+        line = {"t": "Đang chạy nền"}
+
+        def toggle_autostart(icon, item):
+            try:
+                set_autostart(not autostart_enabled())
+            except OSError as e:
+                icon.notify(f"Không đổi được Tự chạy khi bật máy: {e}", "teletofb")
+
         icon = pystray.Icon("teletofb", _icon_image(), "teletofb — đang chạy nền", menu=pystray.Menu(
             pystray.MenuItem("Mở teletofb", lambda icon, item: on_show(), default=True),
+            pystray.MenuItem(lambda item: line["t"], None, enabled=False),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Tự chạy khi bật máy", toggle_autostart, checked=lambda item: autostart_enabled()),
             pystray.MenuItem("Thoát hẳn (ngừng nhận / đăng bài)", lambda icon, item: on_quit())))
         icon.run_detached()
+        if status:
+            import threading
+
+            def refresh():
+                while True:             # luồng nền: tắt app là dừng theo
+                    try:
+                        t = status()
+                        if t != line["t"]:
+                            line["t"] = t
+                            icon.title = f"teletofb — {t}"[:127]      # tooltip khay tối đa 128 ký tự
+                            icon.update_menu()
+                    except Exception:       # noqa: BLE001 — icon đã dừng / DB bận: thử lại lần sau
+                        pass
+                    time.sleep(15)
+            threading.Thread(target=refresh, daemon=True, name="tray-status").start()
         return icon
     except Exception as e:      # noqa: BLE001
         print("Không tạo được biểu tượng khay:", e, flush=True)
@@ -143,7 +226,13 @@ def load_frameless(window, url: str) -> None:
                     break
                 time.sleep(0.1)
                 form = window.native
-            form.Invoke(Action(lambda: (winchrome.install(form), winchrome.enable_drag_regions(form))))
+            def setup():
+                global HWND
+                set_window_icon(form)
+                HWND = int(form.Handle.ToInt64())
+                winchrome.install(form)
+                winchrome.enable_drag_regions(form)
+            form.Invoke(Action(setup))
     except Exception as e:      # noqa: BLE001 — thiếu phần này cửa sổ vẫn dùng được (nút tự vẽ vẫn chạy)
         print("Không bật được khung cửa sổ tự vẽ:", e, flush=True)
     window.load_url(url)

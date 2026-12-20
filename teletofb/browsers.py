@@ -489,16 +489,20 @@ def attach(pw, acc_dir: Path, headless: bool):
     with _profile_lock(pid):
         ws, sess = _attach_ws(s, pid, headless)
         _inuse[pid] = _inuse.get(pid, 0) + 1
+    browser = None
     try:
         browser = pw.chromium.connect_over_cdp(ws)
-    except Exception:
+        ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+    except Exception:           # trả lại bộ đếm + đóng nhân vừa mở, không thì hồ sơ bị coi là "đang dùng" mãi
+        if browser is not None:
+            with contextlib.suppress(Exception):
+                browser.close()
         with _profile_lock(pid):
             _inuse[pid] = max(0, _inuse.get(pid, 1) - 1)
             if sess is not None and not _inuse[pid]:
                 with contextlib.suppress(Exception):
                     sess.stop()
         raise
-    ctx = browser.contexts[0] if browser.contexts else browser.new_context()
     ctx._tt_shared = sess is None
     made: list = []
     if sess is None:

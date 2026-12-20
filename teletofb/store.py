@@ -96,14 +96,19 @@ DEFAULTS = {
     "strip_links": False,        # bỏ link t.me và @username khỏi nội dung
     "show_browser": False,       # hiện cửa sổ trình duyệt khi đăng (để xem / gỡ lỗi)
     "skip_old": True,            # lần đầu chạy: bỏ qua tin cũ còn tồn trên Telegram
-    "profile_privacy": "",       # bài trang cá nhân: "" = giữ đối tượng Facebook đang chọn | public | friends | only_me
+    "profile_privacy": "public",  # bài trang cá nhân: public (mặc định) | friends | only_me | "" = giữ như Facebook
     "video_as_reel": True,       # bài 1 video (+ 1 ảnh) -> đăng Reel, ảnh làm ảnh bìa
     "tg_api_id": "",            # API ID + Hash (my.telegram.org) để tải file > 20 MB qua MTProto
     "tg_api_hash": "",
     "tg_phone": "",             # số điện thoại đã dùng lấy API ID (điền sẵn lần sau)
     "alert_chat": "",           # "bot_id:chat_id" — chat Telegram riêng của admin nhận cảnh báo ("" = không gửi)
-    "close_to_tray": True,      # đóng cửa sổ = thu xuống khay, tool vẫn chạy nền
-    "merge_sec": 60,            # gộp tin liên tiếp của cùng người gửi trong … giây thành 1 bài (0 = không gộp)
+    "close_to_tray": True,
+    "autostart_init": False,
+    "keep_awake": True,
+    "desktop_notify": True,     # thông báo Windows + nháy taskbar khi nhận bài mới / đăng xong / lỗi         # giữ máy không tự ngủ khi teletofb đang chạy (máy ngủ = không nhận / đăng bài)
+    "tg_proxy": "",             # proxy riêng cho Telegram (trống = dùng proxy của Windows nếu có)    # đã tự bật Tự chạy khi bật máy lần đầu (bản cài) chưa      # đóng cửa sổ = thu xuống khay, tool vẫn chạy nền
+    "merge_sec": 60,
+    "last_alive": 0,            # lần cuối tool còn chạy (mỗi phút ghi 1 lần) — mở lại sau > 24 giờ thì cảnh báo mất tin            # gộp tin liên tiếp của cùng người gửi trong … giây thành 1 bài (0 = không gộp)
 }
 
 
@@ -122,6 +127,11 @@ class Store:
         # như trước, để cập nhật xong không tự đăng bài mà người dùng không hay biết
         if not self.c.execute("SELECT 1 FROM settings WHERE key='auto_post'").fetchone():
             self.c.execute("INSERT INTO settings(key,value) VALUES('auto_post', ?)", ("true" if fresh else "false",))
+        # 0.4.2: bài trang cá nhân luôn đăng Công khai — đổi 1 lần cho máy đang để "giữ như Facebook" / chưa chỉnh
+        if not self.c.execute("SELECT 1 FROM settings WHERE key='privacy_public_v1'").fetchone():
+            self.c.execute("INSERT INTO settings(key,value) VALUES('profile_privacy', '\"public\"') "
+                           "ON CONFLICT(key) DO UPDATE SET value='\"public\"'")
+            self.c.execute("INSERT INTO settings(key,value) VALUES('privacy_public_v1', 'true')")
         cols = {r[1] for r in self.c.execute("PRAGMA table_info(posts)")}
         if "bot_id" not in cols:
             self.c.execute("ALTER TABLE posts ADD COLUMN bot_id INTEGER")
@@ -355,12 +365,22 @@ class Store:
                     return row["id"]            # tin đã có (getUpdates gửi lại) -> bỏ qua
                 # ảnh album tới muộn khi bài đã chốt: thành bài riêng, không nhét vào bài đã duyệt / đã đăng
                 key, row = f"{key}:{m['msg_id']}", None
+            if row is None:
+                # tin đã nằm trong 1 bài (gộp tin liên tiếp / ảnh album tới muộn) mà Telegram gửi lại sau khi app bị
+                # tắt giữa lúc lưu tin và lúc lưu offset -> không tạo bài thứ 2 (tránh đăng trùng)
+                for r in self.c.execute("SELECT id, msg_ids FROM posts WHERE chat_id=? AND COALESCE(bot_id,0)=? AND "
+                                        "created_at >= ? AND msg_ids LIKE ?",
+                                        (m["chat_id"], bot_id or 0, int(now) - 7 * 86400, f"%{m['msg_id']}%")):
+                    if m["msg_id"] in json.loads(r["msg_ids"]):
+                        return r["id"]
             if row is None and merge_sec > 0 and sender:
                 row = self.c.execute(
                     "SELECT * FROM posts WHERE status='collecting' AND chat_id=? AND sender=? AND "
                     "COALESCE(bot_id,0)=? AND updated_at >= ? ORDER BY id DESC LIMIT 1",
                     (m["chat_id"], sender, bot_id or 0, now - merge_sec)).fetchone()
             if row is None:
+                if self.c.execute("SELECT 1 FROM posts WHERE group_key=?", (key,)).fetchone():
+                    key = f"{key}:{int(now * 1000)}"        # khoá trùng (ảnh tới muộn lần 2) -> không lỗi UNIQUE
                 cur = self.c.execute(
                     "INSERT INTO posts(group_key, chat_id, chat_title, msg_ids, text, media, status, date, created_at, "
                     "updated_at, bot_id, sender) VALUES(?,?,?,?,?,?,'collecting',?,?,?,?,?)",
@@ -495,6 +515,11 @@ class Store:
         accs = self.q(f"SELECT DISTINCT a.name FROM jobs j {_JOB_ACC} WHERE j.status='queued' AND NOT {_ACC_OK}")
         return {"retry_at": int(r[0]["t"] or 0) if r else 0, "accounts": [a["name"] for a in accs]}
 
+    def claim_job(self, jid: int) -> bool:
+        """Nhận việc: queued -> running chỉ khi việc vẫn đang chờ (chưa bị Huỷ / Bỏ qua)."""
+        return self.x("UPDATE jobs SET status='running', error=NULL, updated_at=? WHERE id=? AND status='queued'",
+                      (int(time.time()), jid)).rowcount == 1
+
     def update_job(self, jid: int, touch: bool = True, **kw) -> None:
         """touch=False: không đổi updated_at (vd chỉ bổ sung link — giữ mốc giờ đăng để tính giãn cách)."""
         if touch:
@@ -516,6 +541,26 @@ class Store:
                       "substr(p.text, 1, 120) AS text FROM jobs j JOIN posts p ON p.id=j.post_id "
                       "WHERE j.dry=0 AND j.status IN ('done','failed','unsure','running') "
                       "ORDER BY j.updated_at DESC, j.id DESC LIMIT ?", (limit,))
+
+    def recent_inbox(self, limit: int = 8) -> list[dict]:
+        """Tin Telegram vừa nhận (trang Hôm nay): bot nào, nhóm nào, nội dung, mấy tin / ảnh, bài đang ở đâu."""
+        rows = self.q("SELECT p.id, p.chat_title, substr(p.text, 1, 160) AS text, p.msg_ids, p.media, p.status, "
+                      "p.created_at, p.updated_at, b.username AS bot, "
+                      "(SELECT GROUP_CONCAT(j.status) FROM jobs j WHERE j.post_id=p.id AND j.dry=0) AS jobs "
+                      "FROM posts p LEFT JOIN bots b ON b.id=p.bot_id ORDER BY p.id DESC LIMIT ?", (limit,))
+        out = []
+        for r in rows:
+            media = json.loads(r.pop("media") or "[]")
+            r["msgs"] = len(json.loads(r.pop("msg_ids") or "[]"))
+            r["photos"] = sum(1 for m in media if m.get("kind") == "photo")
+            r["videos"] = sum(1 for m in media if m.get("kind") == "video")
+            js = (r.pop("jobs") or "").split(",") if r.get("jobs") else []
+            r["stage"] = ("collecting" if r["status"] == "collecting" else "skipped" if r["status"] == "skipped" else
+                          "failed" if "failed" in js else "posting" if {"queued", "running"} & set(js) else
+                          "unsure" if "unsure" in js else "done" if "done" in js else
+                          "pending" if r["status"] == "pending" else r["status"])
+            out.append(r)
+        return out
 
     def done_since(self, ts: float) -> int:
         return self.q("SELECT COUNT(*) AS n FROM jobs WHERE dry=0 AND status='done' AND updated_at >= ?",

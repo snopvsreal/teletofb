@@ -81,12 +81,29 @@ def main() -> None:
             break
         time.sleep(0.1)
     st.log(f"teletofb chạy tại {url}")
+    from . import desktop
+    with contextlib.suppress(Exception):
+        desktop.autostart_first_run(st)
 
     if a.headless:
         t.join()
         return
-    from . import desktop
     quitting = threading.Event()
+
+    def status() -> str:
+        """1 dòng cho khay: bot đang nhận tin / lỗi, bài đang đăng / chờ đăng."""
+        bots = [b for b in st.bots() if b["enabled"]]
+        bad = [b for b in bots if (worker.bot_state.get(b["id"]) or {}).get("error")]
+        c = st.counts()
+        parts = [f"⚠ {len(bad)} bot lỗi nhận tin" if bad else
+                 (f"{len(bots)} bot đang nhận tin" if bots else "Chưa bật bot nào")]
+        if c.get("job_running"):
+            parts.append("đang đăng bài")
+        if c.get("job_queued"):
+            parts.append(f"{c['job_queued']} lượt chờ đăng")
+        if c.get("post_pending"):
+            parts.append(f"{c['post_pending']} bài chờ duyệt")
+        return " · ".join(parts)
 
     def shutdown():
         quitting.set()
@@ -121,7 +138,13 @@ def main() -> None:
                 quitting.set()
                 win.destroy()
 
-            icon = desktop.start_tray(show, quit_all)
+            icon = desktop.start_tray(show, quit_all, status)
+
+            def on_event(title, body, kind):
+                if icon:
+                    icon.notify(body or " ", title)     # thông báo Windows góc màn hình (cả khi app ẩn ở khay)
+                desktop.flash_taskbar()
+            wk.on_event = on_event
 
             def on_closing():
                 # đóng cửa sổ = thu xuống khay: tool vẫn nhận / đăng bài (Cài đặt › Đóng cửa sổ vẫn chạy nền)
@@ -144,7 +167,9 @@ def main() -> None:
             return
         except Exception as e:      # noqa: BLE001 — không có WebView2 / pywebview: dùng trình duyệt
             print("Không mở được cửa sổ app, dùng trình duyệt:", e)
-    icon = desktop.start_tray(lambda: webbrowser.open(url), shutdown)
+    icon = desktop.start_tray(lambda: webbrowser.open(url), shutdown, status)
+    if icon:
+        wk.on_event = lambda title, body, kind: icon.notify(body or " ", title)
     if not a.tray:
         webbrowser.open(url)
     try:
