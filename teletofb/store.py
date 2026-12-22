@@ -137,6 +137,8 @@ class Store:
             self.c.execute("ALTER TABLE posts ADD COLUMN bot_id INTEGER")
         if "sender" not in cols:
             self.c.execute("ALTER TABLE posts ADD COLUMN sender TEXT")      # người gửi (để gộp tin liên tiếp)
+        if "from_bot" not in cols:
+            self.c.execute("ALTER TABLE posts ADD COLUMN from_bot INTEGER DEFAULT 0")   # 1 = tin do bot khác gửi
         if "member" not in {r[1] for r in self.c.execute("PRAGMA table_info(bot_chats)")}:
             # quyền của bot trong chat: creator | administrator | member | restricted | left | kicked ('' = chưa rõ)
             self.c.execute("ALTER TABLE bot_chats ADD COLUMN member TEXT DEFAULT ''")
@@ -383,9 +385,10 @@ class Store:
                     key = f"{key}:{int(now * 1000)}"        # khoá trùng (ảnh tới muộn lần 2) -> không lỗi UNIQUE
                 cur = self.c.execute(
                     "INSERT INTO posts(group_key, chat_id, chat_title, msg_ids, text, media, status, date, created_at, "
-                    "updated_at, bot_id, sender) VALUES(?,?,?,?,?,?,'collecting',?,?,?,?,?)",
+                    "updated_at, bot_id, sender, from_bot) VALUES(?,?,?,?,?,?,'collecting',?,?,?,?,?,?)",
                     (key, m["chat_id"], m["chat_title"], json.dumps([m["msg_id"]]), m["text"],
-                     json.dumps(m["media"], ensure_ascii=False), m["date"], int(now), now, bot_id, sender))
+                     json.dumps(m["media"], ensure_ascii=False), m["date"], int(now), now, bot_id, sender,
+                     int(bool(m.get("from_bot")))))
                 self.c.commit()
                 return cur.lastrowid
             ids = json.loads(row["msg_ids"])

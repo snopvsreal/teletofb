@@ -505,6 +505,8 @@ class Worker:
         b = self.st.bot(bid)
         who = f"Bot @{(b or {}).get('username') or bid}"
         msg = u.get("message") or u.get("channel_post") or {}
+        if tg.from_bot(msg) and str(msg["from"].get("id")) in {x["token"].split(":")[0] for x in self.st.bots()}:
+            return          # phản hồi "đã nhận / đã đăng" của chính các bot teletofb -> không phải bài
         new_id = msg.get("migrate_to_chat_id")
         if new_id and b:
             # nhóm thường nâng lên siêu nhóm -> Telegram đổi ID nhóm; đổi theo trong danh sách nhóm nguồn,
@@ -560,7 +562,10 @@ class Worker:
 
     def notify(self, post: dict, text: str) -> None:
         """Bot trả lời trong Telegram (đúng chat đã gửi bài, trả lời tin gốc). Không gửi vào kênh; bot tắt phản hồi thì thôi.
+        Bài do bot khác gửi thì không trả lời: bot kia có thể đáp lại -> thành bài mới -> lặp vô tận.
         Chạy nền, lỗi gửi chỉ ghi nhật ký — không làm hỏng việc lấy / đăng bài."""
+        if post.get("from_bot"):
+            return
         bid = post.get("bot_id")
         b = self.st.bot(bid) if bid else None
         if not b or not b.get("notify") or self.st.chat_type(bid, post["chat_id"]) not in ("private", "group", "supergroup"):

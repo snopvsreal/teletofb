@@ -4,6 +4,9 @@ Nguồn bài:
 - Chat riêng với bot: bạn gửi / chuyển tiếp bài cho bot.
 - Nhóm có bot: bot phải là quản trị viên, hoặc tắt Privacy mode ở @BotFather (/setprivacy -> Disable) thì mới thấy
   mọi tin trong nhóm.
+- Tin của BOT KHÁC trong nhóm: Telegram chỉ gửi khi bot nhận bật "Bot-to-Bot Communication Mode" ở @BotFather VÀ là
+  quản trị viên / đã tắt Privacy (https://core.telegram.org/bots/features#bot-to-bot-communication). getMe không cho
+  biết chế độ này đang bật hay tắt.
 - Kênh (channel): thêm bot làm quản trị viên kênh -> nhận channel_post.
 Giới hạn của Bot API: chỉ tải được file <= 20 MB; chỉ thấy tin gửi SAU khi bot vào nhóm / kênh.
 """
@@ -196,6 +199,12 @@ def chat_of(update: dict) -> dict | None:
     return {"chat_id": str(chat.get("id")), "title": chat_title(chat), "type": chat.get("type", "")}
 
 
+def from_bot(msg: dict) -> bool:
+    """Tin do bot khác gửi. Admin ẩn danh / gửi dưới tên kênh cũng có from.is_bot (bot giả của Telegram) nhưng kèm
+    sender_chat -> là người thật."""
+    return bool((msg.get("from") or {}).get("is_bot")) and not msg.get("sender_chat")
+
+
 def parse(update: dict) -> dict | None:
     """1 update -> tin đã chuẩn hoá, hoặc None nếu không phải bài (lệnh /start, sticker, tin hệ thống…)."""
     msg = update.get("channel_post") or update.get("message")
@@ -213,6 +222,7 @@ def parse(update: dict) -> dict | None:
     return {
         "update_id": update.get("update_id"),
         "sender": str(sender),
+        "from_bot": from_bot(msg),
         "chat_id": str(chat.get("id")),
         "chat_title": chat_title(chat),
         "chat_type": chat.get("type", ""),

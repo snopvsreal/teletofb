@@ -1035,13 +1035,14 @@ function botCard(b){
     <details data-bchats="${b.id}" style="margin-top:10px" ${chatsOpen.has(b.id) || !nIn ?"open":""}><summary>Nhóm / kênh nguồn (${nIn}) — lấy tin từ: ${f.size ? f.size + " nhóm đã tick" : "tất cả"}</summary>
       <div class="row" style="margin:8px 0 6px"><span class="hint" style="margin:0;flex:1">Tick để <b>chỉ</b> lấy tin từ các nhóm đó (không tick = tất cả).
         Nhóm tự hiện khi bạn thêm bot vào / cấp quyền admin, hoặc khi nhóm có tin mới.
-        ${b.read_all?"Bot đã tắt privacy: đọc mọi tin trong nhóm.":"Trong nhóm, bot chỉ đọc được mọi tin khi là <b>quản trị viên</b>."}</span>
+        ${b.read_all?"Bot đã tắt privacy: đọc mọi tin trong nhóm.":"Trong nhóm, bot chỉ đọc được mọi tin khi là <b>quản trị viên</b>."}
+        Muốn lấy cả tin do <b>bot khác</b> gửi trong nhóm: mở @BotFather, chọn @${esc(b.username)} và bật <b>Bot-to-Bot Communication Mode</b>.</span>
         <button class="b sm" data-bperm="${b.id}">Kiểm tra quyền</button></div>
       <div class="list">${chats || `<div class="empty">Chưa thấy nhóm / kênh nào. Thêm bot vào nhóm / kênh và cấp quyền <b>quản trị viên</b>,
         hoặc gửi 1 tin cho bot / trong nhóm — nhóm sẽ tự hiện ở đây.</div>`}</div>
     </details>
     <label class="ck" style="padding:8px 0 0"><input type="checkbox" data-bnotify="${b.id}" ${b.notify?"checked":""}>
-      <div>Bot phản hồi trong Telegram<small>Trả lời dưới tin gốc khi nhận bài, khi đăng xong (kèm link) và khi lỗi. Chỉ ở chat riêng / nhóm, không gửi vào kênh.</small></div></label>
+      <div>Bot phản hồi trong Telegram<small>Trả lời dưới tin gốc khi nhận bài, khi đăng xong (kèm link) và khi lỗi. Chỉ ở chat riêng / nhóm, không gửi vào kênh, không trả lời bài do bot khác gửi.</small></div></label>
     <details data-bhist="${b.id}" ${histOpen.has(b.id)?"open":""} style="margin-top:8px"><summary>Lịch sử lấy bài${botHist[b.id]?` (${botHist[b.id].length} bài gần nhất)`:""}</summary>
       ${histTable(botHist[b.id])}</details></div>`;
 }

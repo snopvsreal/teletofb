@@ -32,6 +32,10 @@ Lần đầu mở, **Trang chủ** hiện danh sách **Bắt đầu** (4 bước
 4. Thêm bot làm quản trị viên nhóm / kênh nguồn (hoặc nhắn thẳng cho bot). Cài mới thì bài mới mặc định **tự đăng**; máy cập nhật từ bản cũ giữ như trước (tắt *Tự động đăng bài mới* trong Cài đặt
    nếu muốn duyệt từng bài: bài vào **Chờ duyệt** → sửa chữ → **Thử (không đăng)** → **Đăng**).
 
+**Lấy tin do bot khác gửi trong nhóm**: Telegram mặc định không giao tin của bot cho bot khác. Mở @BotFather, chọn bot
+của teletofb, bật *Bot-to-Bot Communication Mode*; bot cũng phải là quản trị viên nhóm (hoặc đã tắt privacy). teletofb
+bỏ qua tin của các bot đã thêm vào chính nó, và không trả lời bài do bot khác gửi (tránh 2 bot đáp nhau vô tận).
+
 Bot trả lời ngay dưới tin gốc: 📥 đã nhận, ✅ đã đăng (kèm link), ❌ lỗi.
 
 **Hôm nay** (giao diện giống dytool): lời chào + số bài chờ duyệt, khối *Cần bạn xử lý* (mỗi việc kèm nút sửa), dải

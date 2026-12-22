@@ -684,6 +684,42 @@ def test_telegram_drops_are_visible():
 
 
 
+def test_messages_from_other_bots():
+    """Tin của bot khác -> nhận thành bài nhưng không trả lời; tin của bot teletofb -> bỏ qua."""
+    from teletofb import worker as W
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        st = Store(Path(td) / "t.db")
+        wk = W.Worker(st)
+        bid = st.add_bot("11:aaa", "bot1", "Bot 1")
+        st.add_bot("22:bbb", "bot2", "Bot 2")
+
+        def send(mid, frm, **kw):
+            wk._ingest(bid, upd(mid, mid, GROUP, text=f"tin {mid}", **{"from": frm}, **kw))
+        send(1, {"id": 11, "is_bot": True})
+        send(2, {"id": 22, "is_bot": True})
+        assert not st.q("SELECT id FROM posts")
+        send(3, {"id": 33, "is_bot": True})
+        send(4, {"id": 7, "is_bot": False})
+        send(5, {"id": 1087968824, "is_bot": True}, sender_chat=GROUP)      # admin ẩn danh = người thật
+        rows = st.q("SELECT * FROM posts ORDER BY id")
+        assert [(r["text"], r["from_bot"]) for r in rows] == [("tin 3", 1), ("tin 4", 0), ("tin 5", 0)]
+        sent = []
+
+        class Fake:
+            def send(self, chat_id, text, reply_to=None):
+                sent.append(reply_to)
+        wk.client = lambda _bid: Fake()
+        for r in rows:
+            wk.notify(st.post(r["id"]), "đã nhận")
+        for _ in range(100):
+            if len(sent) >= 2:
+                break
+            time.sleep(0.02)
+        time.sleep(0.1)
+        assert sorted(sent) == [4, 5]
+        st.c.close()
+
+
 def test_bot_conflict_and_proxy():
     """Bot chạy ở 2 nơi (409 xen kẽ) -> cảnh báo; proxy Telegram nhận đúng dạng."""
     from teletofb import tg, worker as W
